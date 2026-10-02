@@ -88,6 +88,6 @@ def extract_cv_to_profile(
     current_user: User = Depends(get_current_user)
 ):
     """
-    (Future Extension Placeholder): Request extraction from an existing stored CV into Candidate Profile.
+    Request extraction from an existing stored CV into Candidate Profile.
     """
     return CVService.trigger_profile_extraction_from_cv(db, cv_id, current_user.id)

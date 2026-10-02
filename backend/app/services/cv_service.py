@@ -91,40 +91,19 @@ class CVService:
         else:
             raw_text = None
 
-        # test
-        # if raw_text:
-        #     print("======raw_text================")
-        #     print(raw_text)
-        #     print("============================")
-
         if not raw_text:
             cv_record.status = "COMPLETED"  # Successfully stored even if file is scanned/image-based
         else:
             cv_record.status = "COMPLETED"
 
-        # ==============================================================================
-        # PLACEHOLDER: FUTURE EXTENSION - UPDATE CANDIDATE PROFILE FROM CV CONTENT
-        # ==============================================================================
-        # If user selected `update_profile == True`:
-        # In the next phase when integrating LLM (OpenAI/Anthropic/Gemini) or advanced parsers:
-        # 1. Send raw_text to Information Extraction LLM Agent with JSON Schema Structured Output prompt.
-        # 2. Extract structured fields: summary, target_roles, educations, skills, experiences, projects...
-        # 3. Update these fields into user's CandidateProfile record (`db.query(CandidateProfile)...`).
-        # 
-        # Currently in MVP phase:
-        # - Record user's choice flag.
-        # - CandidateProfile remains independent and safe, ready for future expansion.
+        
+        # if update_profile true, extract text from cv and update candidate profile
         if update_profile:
-            # Note / Log placeholder for future integration
-            # print(f"[FUTURE EXTENSION PLACEHOLDER] User {user_id} requested profile update from CV {cv_record.id}.")
-            # print(f"[FUTURE EXTENSION PLACEHOLDER] Extracted {len(raw_text or '')} characters. LLM Profile Extraction will be called here.")
-            
             profile_extraction_service = ProfileExtractionService(settings.LLM_PROVIDER)
             profile = profile_extraction_service.extract(user_id, raw_text)
             db.add(profile)
             db.commit()
             db.refresh(profile)
-        # ==============================================================================
             
 
         db.commit()
@@ -181,8 +160,7 @@ class CVService:
         user_id: uuid.UUID
     ) -> dict:
         """
-        PLACEHOLDER: Manually request extraction from an existing stored CV into Profile.
-        Will be connected to LLM Parser in the next phase.
+        Manually request extraction from an existing stored CV into Profile.
         """
         cv = db.query(CV).filter(CV.id == cv_id, CV.user_id == user_id).first()
         if not cv:
@@ -204,23 +182,23 @@ class CVService:
                 detail="CV file is empty or unreadable."
             )
 
-        profile_extraction_service = ProfileExtractionService(settings.LLM_PROVIDER)
-        profile = profile_extraction_service.extract(user_id, raw_text)
-        db.add(profile)
+        profile_extraction_service = ProfileExtractionService()
+        new_profile = profile_extraction_service.extract(user_id, raw_text)
+
+        profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == user_id).first()
+
+        if not profile:
+            db.add(new_profile)
+        else:
+            profile.summary = new_profile.summary
+            profile.target_roles = new_profile.target_roles
+            profile.educations = new_profile.educations
+            profile.skills = new_profile.skills
+            profile.experiences = new_profile.experiences
+            profile.projects = new_profile.projects
+            profile.certifications = new_profile.certifications
+            profile.languages = new_profile.languages
         db.commit()
         db.refresh(profile)
-
-        # ==============================================================================
-        # PLACEHOLDER: Manual extraction from stored CV into Profile via LLM Service
-        # In future phase:
-        # text = parser.parse(cv.file_path)
-        # profile_data = llm_service.extract_candidate_profile(text)
-        # ProfileService.update_profile(db, user_id, profile_data)
-        # ==============================================================================
         
-        # return {
-        #     "message": "Profile extraction request queued (LLM Extraction will be enabled in future phase).",
-        #     "cv_id": cv.id,
-        #     "status": "QUEUED"
-        # }
         return profile

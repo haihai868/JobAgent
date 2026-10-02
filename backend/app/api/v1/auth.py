@@ -25,6 +25,8 @@ def register(
     - Creates user in `users` table with hashed password.
     - Automatically initializes an empty, independent `candidate_profiles` record.
     """
+    # hai@example.com
+    # 0123456789
     return AuthService.register_user(db, request)
 
 

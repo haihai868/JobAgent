@@ -17,5 +17,6 @@ pytest>=8.3.0
 langchain
 langchain-core
 langchain-google-genai
+langchain-google-vertexai
 langgraph
 langgraph-checkpoint-sqlite
