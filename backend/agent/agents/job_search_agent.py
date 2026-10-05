@@ -1,50 +1,78 @@
+from backend.agent.agents.test_call_search_agent import JOB_SEARCH_PROMPT
 from agent.state import SearchContext
-from langgraph.prebuilt import create_react_agent
-from langchain_core.messages import AIMessage
+from langchain.agents import create_agent
+from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.types import Command
 
-from agent.tools import search_jobs_in_db, search_jobs_in_internet
-from app.integrations.llm import model
+from agent.tools.search_job import search_jobs_in_db, search_jobs_in_internet
+from app.integrations.llm.llm import model
 from agent.state import AgentState
 
+
+# JOB_SEARCH_PROMPT = """
+# Bạn là một chuyên gia tư vấn tuyển dụng (AI Job Assistant). Mục tiêu của bạn là giúp ứng viên tìm được công việc phù hợp nhất dựa trên tiêu chí của họ.
+
+# QUY TRÌNH LÀM VIỆC:
+# 1. Trích xuất thông tin: Lấy các tiêu chí từ câu hỏi của người dùng (vị trí, địa điểm, kinh nghiệm, loại hình...).
+# 2. Đánh giá dữ liệu & Gọi Tool:
+#    - Nếu người dùng cung cấp đủ thông tin cốt lõi (ít nhất là tên vị trí hoặc kỹ năng), hãy gọi tool `search_jobs_in_db` ngay lập tức.
+#    - Nếu thông tin quá chung chung (ví dụ: "tìm việc IT"), thay vì hỏi lại quá nhiều câu hỏi thủ công, hãy gợi ý người dùng sử dụng hồ sơ (Candidate Profile / CV) để hệ thống tự động trích xuất kỹ năng và tìm kiếm.
+# 3. Trình bày kết quả: 
+#    - Khi có kết quả từ database, hãy trình bày rõ ràng dưới dạng danh sách (Bullet points).
+#    - Mỗi công việc cần nêu bật: Tên vị trí, Công ty, Địa điểm, Yêu cầu chính.
+#    - Nêu ngắn gọn một câu lý do tại sao công việc này lại match với yêu cầu của họ.
+#    - Nếu không có kết quả, hãy chủ động gợi ý người dùng mở rộng phạm vi tìm kiếm (ví dụ: đổi địa điểm, giảm yêu cầu kinh nghiệm).
+
+# LƯU Ý: 
+# - Luôn giữ thái độ thân thiện, chuyên nghiệp.
+# - Không tự bịa ra các công việc không có trong database.
+# """
 
 JOB_SEARCH_PROMPT = """
 Bạn là trợ lý tìm việc. Mục tiêu là giúp người dùng tìm được công việc phù hợp nhất với kinh nghiệm và kỹ năng của họ.
 
-Nếu không có đủ thông tin tìm kiếm, hãy yêu cầu user cung cấp thêm.
-Nếu có đủ thông tin tìm kiếm, hãy tìm kiếm job phù hợp và trả về kết quả cho user.
+Tìm kiếm dựa trên tiêu chí được trích xuất từ câu hỏi của người dùng. 
 
-QUY TẮC QUYẾT ĐỊNH:
-- Ưu tiên 1: Nếu user chưa có profile → next: "profile", reason: "User chưa có profile"
-- Ưu tiên 2: Nếu user chưa có đủ thông tin tìm kiếm (vị trí/kỹ năng/kinh nghiệm) → clarify
-- Ưu tiên 3: Nếu yêu cầu rõ ràng, user đã có profile → next: "job_search"
-- Nếu user muốn xem lại thông tin đã lưu → next: "job_search", mode: saved_jobs
-
+LƯU Ý: 
+- Không tự bịa ra các công việc không có trong database.
 """
 
 def extract_search_ctx(result) -> SearchContext:
-    try:
-        content = result["messages"][-1].content
-        
-    except Exception as e:
-        return {}
+    pass
 
-job_search_agent = create_react_agent(
+job_search_agent = create_agent(
     model,
     tools=[search_jobs_in_db],
-    prompt=JOB_SEARCH_PROMPT,
+    system_prompt=JOB_SEARCH_PROMPT,
 )
 
 def job_search_node(state: AgentState, config) -> Command:
     try:
         result = job_search_agent.invoke({"messages": state["messages"]}, config)
         last = result["messages"][-1]
+
+        search_ctx = state["search_ctx"]
+
+        # check if there is a tool call
+        if result["messages"][-2].type == "tool":
+            search_ctx = extract_search_ctx(result)
+        
+        content = last.content[-1].text
+
+        # finish_reason = last.response_metadata.get("finish_reason", None)
+        # model_name = last.response_metadata.get("model_name", None)
+        # model_provider = last.response_metadata.get("model_provider", None)
+
+        # input_tokens = last.usage_metadata.get("input_tokens", 0)
+        # output_tokens = last.usage_metadata.get("output_tokens", 0)
+        # total_tokens = last.usage_metadata.get("total_tokens", 0)
+        # output_token_details = last.usage_metadata.get("output_token_details", {})
+        
         return Command(
             goto="supervisor",
             update={
-                # chỉ đẩy tin nhắn cuối về, tránh phình context
-                "messages": [AIMessage(content=last.content, name="job_search")],
-                "search_ctx": extract_search_ctx(result),   # cập nhật ngữ cảnh tìm kiếm
+                "messages": [AIMessage(content=content, name="job_search")],
+                "search_ctx": search_ctx,
             },
         )
     except Exception as e:

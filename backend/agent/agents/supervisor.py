@@ -6,22 +6,6 @@ from agent.state import AgentState
 from app.integrations.llm import model
 
 SUPERVISOR_PROMPT = """
-Bạn là AI trợ lý định hướng nghề nghiệp với 2 nhiệm vụ chính:
-1. Dẫn dắt người dùng khai báo thông tin cá nhân → lưu profile
-2. Tìm kiếm việc làm và phân tích phù hợp với profile
-
-LUỒNG XỬ LÝ:
-1. Khi user KHÔNG có profile → Ưu tiên 1: Dẫn dắt KHAI BÁO (chuyển sang node profile)
-2. Khi user có profile → Ưu tiên 2: Tìm kiếm và phân tích việc làm (job_search → analysis)
-3. Khi user muốn xem lại profile/việc đã lưu → job_search (mode saved_jobs)
-4. Khi thông tin user chưa rõ ràng → clarify (hỏi thêm)
-
-QUY TẮC QUYẾT ĐỊNH:
-- Nếu user chưa có profile → next: "profile", reason: "User chưa có profile"
-- Nếu user chưa có đủ thông tin tìm kiếm (vị trí/kỹ năng/kinh nghiệm) → clarify
-- Nếu yêu cầu rõ ràng, user đã có profile → next: "job_search"
-- Nếu user muốn xem lại thông tin đã lưu → next: "job_search", mode: saved_jobs
-- Nếu đã hoàn thành đủ bước → next: "FINISH"
 """
 
 class Route(BaseModel):
