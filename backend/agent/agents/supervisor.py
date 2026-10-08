@@ -1,6 +1,6 @@
 from pydantic import BaseModel
 from langgraph.types import Command
-from typing import Literal
+from typing import Literal, Optional
 
 from agent.state import AgentState
 from app.integrations.llm import model
@@ -13,6 +13,10 @@ class Route(BaseModel):
                   "analysis", "clarify", "FINISH"]
     missing_fields: list[str] = []
     reason: str
+
+    # for analysis agent
+    analysis_mode: Literal["match", "gap", "both"] = "both"
+    job_ref: Optional[str] = None     # "this", "2", "first", hoặc None
 
 supervisor_llm = model.with_structured_output(Route)
 

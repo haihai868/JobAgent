@@ -203,6 +203,17 @@ class JobService:
         )
 
     @staticmethod
+    def get_job_by_id(db: Session, job_id: uuid.UUID) -> Job:
+        """Retrieve details of a job."""
+        job = db.query(Job).filter(Job.id == job_id).first()
+        if not job:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Job not found."
+            )
+        return job
+    
+    @staticmethod
     def get_job_detail(db: Session, job_id: uuid.UUID, user_id: uuid.UUID) -> JobDetailResponse:
         """Retrieve details of a job and whether it is saved by the user."""
         job = db.query(Job).filter(Job.id == job_id).first()

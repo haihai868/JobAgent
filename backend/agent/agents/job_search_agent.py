@@ -1,4 +1,3 @@
-from backend.agent.agents.test_call_search_agent import JOB_SEARCH_PROMPT
 from agent.state import SearchContext
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, ToolMessage
