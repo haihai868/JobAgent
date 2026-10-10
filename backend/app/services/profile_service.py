@@ -36,8 +36,8 @@ class ProfileService:
         """Update candidate profile information for user."""
         profile = ProfileService.get_or_create_profile(db, user_id)
 
-        # Update provided fields
-        data_dict = update_data.model_dump(exclude_unset=True)
+        # Update provided fields (ignore None so existing data is preserved)
+        data_dict = update_data.model_dump(exclude_none=True)
         for field, value in data_dict.items():
             setattr(profile, field, value)
 

@@ -1,18 +1,38 @@
 from langgraph.graph import MessagesState
-from typing import TypedDict, Optional, List, Literal
+from typing import TypedDict, Optional, List, Literal, Any
 from langchain_core.messages import BaseMessage
 from app.schemas.job import JobSearchRequest
 
+
 class SearchContext(TypedDict, total=False):
-    criteria: JobSearchRequest     
-    result_job_ids: list[int]
+    """Context holding the most recent search parameters and results."""
+    criteria: dict[str, Any]
+    result_job_ids: list[str]
     source: Literal["user", "cv"]
-    
+
+
+class PendingAction(TypedDict):
+    """Represents a write operation that is buffered and awaiting user confirmation."""
+    # Name of the tool/operation to execute (e.g. "update_user_profile_by_id")
+    tool_name: str
+    # Human-readable description of what will be changed, shown to the user
+    description: str
+    # Serialised arguments that will be passed to the tool
+    args: dict[str, Any]
+
+
 class AgentState(MessagesState):
-    user_query: str
-    user_id: str
-    final_answer: str
+    """Global state for the Job Agent LangGraph."""
+    user_query: Optional[str]
+    user_id: Optional[str]
+    final_answer: Optional[str]
     search_ctx: Optional[SearchContext]
     hops: int
     error: Optional[str]
-    
+    missing_fields: Optional[List[str]]
+    next: Optional[str]
+
+    # The write operation that is waiting for user approval (None when idle)
+    pending_action: Optional[PendingAction]
+    # Set to True / False after the user responds to the HITL interrupt
+    hitl_confirmed: Optional[bool]

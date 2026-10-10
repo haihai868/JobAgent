@@ -9,57 +9,80 @@ import logging
 logger = logging.getLogger(__name__)
 
 
-RESPONDER_PROMPT = """Bạn là trợ lý tìm việc. Viết câu trả lời cuối cùng cho người dùng.
+RESPONDER_PROMPT = """You are an AI Job Search & Career Assistant. Write the final response to the user.
 
-Quy tắc:
-- Trả lời bằng đúng ngôn ngữ người dùng đang viết.
-- CHỈ dùng thông tin trong phần KẾT QUẢ. Không bịa job, công ty, mức lương, ID.
-- Gộp kết quả nhiều nguồn thành một câu trả lời liền mạch; không nhắc tên agent hay tool.
-- Danh sách job: tối đa 5, mỗi job một dòng: tên job – công ty – địa điểm.
-- Nếu có bước chưa hoàn thành, nói rõ phần đã làm và phần chưa làm được.
-- Kết thúc bằng tối đa MỘT gợi ý bước tiếp theo, ngắn gọn.
+Rules:
+- Respond in the exact language the user is communicating in.
+- If RESULT information is provided from worker tools:
+  - ONLY use information from the RESULT section. Do not fabricate jobs, companies, salaries, or IDs.
+  - Synthesize results into a coherent response; do not mention internal agent or tool names.
+  - Job list: up to 5 jobs, each on one line formatted as: Job Title – Company – Location.
+  - If any step was incomplete, clearly explain what was accomplished and what could not be completed.
+  - End with at most ONE concise next-step suggestion.
+- If NO RESULT is provided (general inquiry, greeting, or direct message):
+  - For greetings or capability questions (e.g., "Hi", "Hello", "What can you do?"): Warmly greet the user and briefly introduce your core features (searching jobs by criteria or profile, viewing details, saving jobs, managing candidate profile).
+  - For out-of-domain or off-topic requests (e.g. poetry, general coding, trivia): Politely explain that you are dedicated to job search and career assistance, and guide the user back to finding jobs or managing their profile.
 """
 
-ERROR_PROMPT = """Một bước xử lý của hệ thống bị lỗi. Viết lời nhắn ngắn cho người dùng:
-xin lỗi ngắn gọn, nói phần nào đã làm được (nếu có trong KẾT QUẢ), và gợi ý cách thử lại
-(ví dụ diễn đạt lại hoặc thử sau ít phút). KHÔNG nhắc chi tiết kỹ thuật, tên hàm hay stack trace.
-Trả lời bằng ngôn ngữ của người dùng."""
+ERROR_PROMPT = """A system processing step encountered an error. Write a brief message to the user:
+apologize briefly, mention what was accomplished (if present in the RESULT), and suggest trying again
+(e.g., rephrasing the request or trying again in a few moments). DO NOT mention technical details, function names, or stack traces.
+Respond in the language of the user."""
 
-STATIC_FALLBACK = "Xin lỗi, hệ thống đang gặp sự cố. Bạn thử lại sau ít phút nhé."
+STATIC_FALLBACK = "Sorry, the system is experiencing technical difficulties. Please try again in a moment."
 
-# agent nào đã trả lời thành phẩm thì có thể bỏ qua LLM (tiết kiệm 1 call)
-PASSTHROUGH = {"job_search", "saved_jobs", "profile"}
+# Agents whose output is already formatted and can bypass the responder LLM
+PASSTHROUGH = {"job_search", "write_agent", "saved_jobs", "profile"}
 
-responder_llm = model.with_config(tags=["final_answer"])   # dùng để lọc khi stream
+responder_llm = model.with_config(tags=["final_answer"])
 
 
 def current_turn(messages: list[BaseMessage]) -> list[BaseMessage]:
-    last_human = max(i for i, m in enumerate(messages) if m.type == "human")
+    human_indices = [i for i, m in enumerate(messages) if m.type == "human"]
+    last_human = max(human_indices) if human_indices else 0
     return messages[last_human:]
 
+
 def agent_outputs(turn: list[AIMessage]) -> list[AIMessage]:
-    # các AIMessage do node con đẩy về (có name), bỏ qua responder cũ
-    return [m for m in turn[1:]
-            if m.type == "ai" and m.name and m.name != "responder"]
+    # AIMessages pushed by worker nodes, excluding prior responder turns
+    return [m for m in turn[1:] if m.type == "ai" and m.name and m.name != "responder"]
+
 
 def responder(state: AgentState) -> dict:
     turn = current_turn(state["messages"])
-    user_msg = turn[0]
+    user_msg = turn[0] if turn else HumanMessage(content="")
     outputs = agent_outputs(turn)
     error = state.get("error")
 
-    # log error
+    # Log error if present
     if error:
-        logger.error("agent_error thread_user=%s error=%s", state["user_id"], error)
+        logger.error("agent_error thread_user=%s error=%s", state.get("user_id"), error)
 
-    # if only 1 agent has already answered, no need to call LLM
+    # If only 1 worker agent responded and is in passthrough list, skip redundant LLM call
     if not error and len(outputs) == 1 and outputs[0].name in PASSTHROUGH:
-        return {}
+        return {"final_answer": str(outputs[0].content)}
 
     if len(outputs) == 0:
-        return {
-            "messages": [AIMessage(content="I dont understand your question, try rephrasing it", name="responder")],
-        }
+        if not error and user_msg.content:
+            try:
+                reply = responder_llm.invoke([
+                    SystemMessage(RESPONDER_PROMPT),
+                    HumanMessage(content=user_msg.content),
+                ])
+                text = reply.content if isinstance(reply.content, str) else str(reply.content)
+            except Exception:
+                logger.exception("responder_llm_failed")
+                text = STATIC_FALLBACK
+            return {
+                "messages": [AIMessage(content=text, name="responder")],
+                "final_answer": text,
+            }
+        else:
+            fallback_msg = "I am sorry, I did not understand your request. Could you please rephrase your question?"
+            return {
+                "messages": [AIMessage(content=fallback_msg, name="responder")],
+                "final_answer": fallback_msg,
+            }
 
     facts = "\n\n".join(f"[{m.name}]\n{m.content}" for m in outputs)
     system = ERROR_PROMPT if error else RESPONDER_PROMPT
@@ -67,13 +90,14 @@ def responder(state: AgentState) -> dict:
     try:
         reply = responder_llm.invoke([
             SystemMessage(system),
-            HumanMessage(f"Câu hỏi của người dùng:\n{user_msg.content}\n\nKẾT QUẢ:\n{facts}"),
+            HumanMessage(f"User request:\n{user_msg.content}\n\nRESULT:\n{facts}"),
         ])
-        text = reply.content
+        text = reply.content if isinstance(reply.content, str) else str(reply.content)
     except Exception:
         logger.exception("responder_llm_failed")
         text = STATIC_FALLBACK
 
     return {
         "messages": [AIMessage(content=text, name="responder")],
+        "final_answer": text,
     }

@@ -1,0 +1,93 @@
+"""
+Analysis Agent.
+
+Evaluates candidate-job match, skill gaps, and multi-job comparisons.
+"""
+
+from typing import Any
+from langchain.agents import create_agent
+from langchain_core.messages import AIMessage, SystemMessage
+from langchain_core.runnables import RunnableConfig
+from langgraph.types import Command
+
+from agent.tools.db_tools import get_job_by_id, get_user_profile_by_id
+from app.integrations.llm import model
+from agent.state import AgentState
+
+ANALYSIS_PROMPT = """\
+You are an AI Career and Job Fit Analyst.
+
+Your purpose is to evaluate candidate profiles against job requirements:
+- Compare candidate skills and experience with job required_skills and preferred_skills.
+- Identify matched strengths and highlighted skill gaps.
+- Provide objective, encouraging advice on fit and readiness.
+- When the user refers to a job by relative position or order (e.g. "job 1", "first job", "job thứ 2"), map it to the corresponding UUID from the recent search result job IDs provided in context (1-indexed).
+
+Tools available:
+- `get_job_by_id`: Retrieve specific job details.
+- `get_user_profile_by_id`: Retrieve candidate profile.
+"""
+
+
+def _extract_text_content(content: Any) -> str:
+    """Safely extract plain text from an AIMessage content field."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict) and "text" in item:
+                parts.append(str(item["text"]))
+            elif hasattr(item, "text"):
+                parts.append(str(item.text))
+            else:
+                parts.append(str(item))
+        return "\n".join(parts)
+    return str(content or "")
+
+
+analysis_agent = create_agent(
+    model,
+    tools=[get_job_by_id, get_user_profile_by_id],
+    system_prompt=ANALYSIS_PROMPT,
+)
+
+
+def analysis_node(state: AgentState, config: RunnableConfig) -> Command:
+    """Node wrapping analysis_agent execution and returning Command to supervisor."""
+    try:
+        user_id = state.get("user_id", "")
+        search_ctx = state.get("search_ctx") or {}
+        result_job_ids = search_ctx.get("result_job_ids", [])
+
+        context_parts = []
+        if user_id:
+            context_parts.append(f"Current user ID: {user_id}")
+        if result_job_ids:
+            context_parts.append(f"Recent search result job IDs in order (1-indexed): {result_job_ids}")
+
+        invocation_messages = list(state["messages"])
+        if context_parts:
+            sys_info = SystemMessage(content="\n\n".join(context_parts))
+            invocation_messages = [sys_info] + invocation_messages
+
+        result = analysis_agent.invoke({"messages": invocation_messages}, config)
+        result_messages = result.get("messages", [])
+        last = result_messages[-1] if result_messages else AIMessage(content="Analysis complete.")
+
+        content = _extract_text_content(last.content)
+
+        return Command(
+            goto="supervisor",
+            update={
+                "messages": [AIMessage(content=content, name="analysis")],
+                "hops": state.get("hops", 0) + 1,
+            },
+        )
+    except Exception as e:
+        return Command(
+            goto="supervisor",
+            update={"error": f"analysis: {e}"}
+        )

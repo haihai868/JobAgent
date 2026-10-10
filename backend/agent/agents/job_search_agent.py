@@ -1,78 +1,161 @@
-from agent.state import SearchContext
+import json
+from typing import Any, Optional
 from langchain.agents import create_agent
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, SystemMessage, ToolMessage, HumanMessage
 from langgraph.types import Command
 
-from agent.tools.search_job import search_jobs_in_db, search_jobs_in_internet
-from app.integrations.llm.llm import model
-from agent.state import AgentState
+from agent.state import AgentState, SearchContext
+from agent.tools.search_job import search_jobs_in_db
+from agent.tools.db_tools import get_job_by_id
+from langchain_core.runnables import RunnableConfig
+from app.integrations.llm import model
 
 
-# JOB_SEARCH_PROMPT = """
-# Bạn là một chuyên gia tư vấn tuyển dụng (AI Job Assistant). Mục tiêu của bạn là giúp ứng viên tìm được công việc phù hợp nhất dựa trên tiêu chí của họ.
+JOB_SEARCH_PROMPT = """\
+You are an expert AI Job Search Assistant. Your primary goal is to help candidates discover and evaluate relevant job openings matching their skills, preferences, and background.
 
-# QUY TRÌNH LÀM VIỆC:
-# 1. Trích xuất thông tin: Lấy các tiêu chí từ câu hỏi của người dùng (vị trí, địa điểm, kinh nghiệm, loại hình...).
-# 2. Đánh giá dữ liệu & Gọi Tool:
-#    - Nếu người dùng cung cấp đủ thông tin cốt lõi (ít nhất là tên vị trí hoặc kỹ năng), hãy gọi tool `search_jobs_in_db` ngay lập tức.
-#    - Nếu thông tin quá chung chung (ví dụ: "tìm việc IT"), thay vì hỏi lại quá nhiều câu hỏi thủ công, hãy gợi ý người dùng sử dụng hồ sơ (Candidate Profile / CV) để hệ thống tự động trích xuất kỹ năng và tìm kiếm.
-# 3. Trình bày kết quả: 
-#    - Khi có kết quả từ database, hãy trình bày rõ ràng dưới dạng danh sách (Bullet points).
-#    - Mỗi công việc cần nêu bật: Tên vị trí, Công ty, Địa điểm, Yêu cầu chính.
-#    - Nêu ngắn gọn một câu lý do tại sao công việc này lại match với yêu cầu của họ.
-#    - Nếu không có kết quả, hãy chủ động gợi ý người dùng mở rộng phạm vi tìm kiếm (ví dụ: đổi địa điểm, giảm yêu cầu kinh nghiệm).
+Available Tools:
+1. `search_jobs_in_db`:
+   - Search for jobs in the database by criteria (`target_role`, `location`, `skills`, `experience_level`, `remote`, `employment_type`, `page`, `page_size`, `user_id`).
+   - Set `use_candidate_profile=True` to automatically supplement criteria from the user's candidate profile in the database.
+2. `get_job_by_id`:
+   - Retrieve full details of a specific job posting by its UUID to explain requirements, responsibilities, or match reasons.
 
-# LƯU Ý: 
-# - Luôn giữ thái độ thân thiện, chuyên nghiệp.
-# - Không tự bịa ra các công việc không có trong database.
-# """
+Instructions:
+- If the user specifies search criteria (e.g., job title, location, skills), extract those parameters and call `search_jobs_in_db`.
+- If the search yields 0 results (empty items), inform the user clearly and proactively suggest ways to broaden their search (e.g., switching from on-site to remote, reducing niche skill requirements, or broadening role keywords).
+- If the user makes a general request without criteria (e.g., "Find jobs for me", "What jobs fit my profile?"):
+  - If they have not explicitly confirmed using their profile yet, politely ask: "I can search for jobs matching your candidate profile. Would you like me to proceed with this search?"
+  - Once confirmed or directly requested, call `search_jobs_in_db` with `use_candidate_profile=True` and provide the current `user_id`.
+- If the user wants to refine previous search results (e.g., "Only show remote jobs", "In Da Nang") or see the next page, merge the new filters with previous search criteria or increment the `page` number.
+- If the user asks to start a fresh search or clear filters (e.g., "Start a new search", "Clear old filters", "Xóa bộ lọc cũ"), discard previous criteria and search with only the new parameters.
+- If the user refers to a job by relative position or order (e.g., "the first job", "job 2", "job thứ 2", "the job at <company>"):
+  - Locate the corresponding job UUID from the `result_job_ids` list in the active search context (1st job = 1st UUID, 2nd job = 2nd UUID, etc.).
+  - Call `get_job_by_id` with that job UUID and explain its details.
+- If the user asks about a specific job ID, call `get_job_by_id` with the job's ID and provide a structured, easy-to-read overview.
 
-JOB_SEARCH_PROMPT = """
-Bạn là trợ lý tìm việc. Mục tiêu là giúp người dùng tìm được công việc phù hợp nhất với kinh nghiệm và kỹ năng của họ.
-
-Tìm kiếm dựa trên tiêu chí được trích xuất từ câu hỏi của người dùng. 
-
-LƯU Ý: 
-- Không tự bịa ra các công việc không có trong database.
+Formatting:
+- Present jobs clearly with: Job Title, Company, Location, Employment Type, and Key Requirements.
+- Never hallucinate jobs or details that do not exist in the database.
+- Always communicate in the language used by the user.
 """
 
-def extract_search_ctx(result) -> SearchContext:
-    pass
+
+def extract_search_ctx(messages: list[Any]) -> Optional[SearchContext]:
+    """Extract SearchContext from the most recent tool call and tool response."""
+    last_tool_call_args: Optional[dict] = None
+    last_tool_result: Optional[dict] = None
+
+    for m in reversed(messages):
+        if isinstance(m, ToolMessage) and last_tool_result is None:
+            try:
+                if isinstance(m.content, str):
+                    last_tool_result = json.loads(m.content)
+                elif isinstance(m.content, dict):
+                    last_tool_result = m.content
+            except Exception:
+                pass
+        elif isinstance(m, AIMessage) and getattr(m, "tool_calls", None) and last_tool_call_args is None:
+            for tc in m.tool_calls:
+                if tc.get("name") == "search_jobs_in_db":
+                    last_tool_call_args = tc.get("args", {})
+                    break
+
+    if last_tool_call_args is not None:
+        result_job_ids: list[str] = []
+        if isinstance(last_tool_result, dict):
+            items = last_tool_result.get("items", [])
+            result_job_ids = [str(item.get("id")) for item in items if isinstance(item, dict) and "id" in item]
+
+        is_profile = bool(last_tool_call_args.get("use_candidate_profile", False))
+        return SearchContext(
+            criteria=last_tool_call_args,
+            result_job_ids=result_job_ids,
+            source="cv" if is_profile else "user",
+        )
+
+    return None
+
+
+def _extract_text_content(content: Any) -> str:
+    """Safely extract plain text from an AIMessage content field."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict) and "text" in item:
+                parts.append(str(item["text"]))
+            elif hasattr(item, "text"):
+                parts.append(str(item.text))
+            else:
+                parts.append(str(item))
+        return "\n".join(parts)
+    return str(content or "")
+
 
 job_search_agent = create_agent(
     model,
-    tools=[search_jobs_in_db],
+    tools=[search_jobs_in_db, get_job_by_id],
     system_prompt=JOB_SEARCH_PROMPT,
 )
 
-def job_search_node(state: AgentState, config) -> Command:
+
+def job_search_node(state: AgentState, config: RunnableConfig) -> Command:
+    """Node wrapping the job_search_agent execution and state updates."""
     try:
-        result = job_search_agent.invoke({"messages": state["messages"]}, config)
-        last = result["messages"][-1]
+        user_id = state.get("user_id", "")
+        search_ctx = state.get("search_ctx")
 
-        search_ctx = state["search_ctx"]
+        # Build dynamic context for the search agent
+        context_parts = []
+        if user_id:
+            context_parts.append(f"Current user_id: {user_id}")
+        if search_ctx:
+            context_parts.append(f"Active search context from previous turn:\n{json.dumps(search_ctx, default=str)}")
 
-        # check if there is a tool call
-        if result["messages"][-2].type == "tool":
-            search_ctx = extract_search_ctx(result)
-        
-        content = last.content[-1].text
+        invocation_messages = list(state["messages"])
+        if context_parts:
+            sys_info = SystemMessage(content="\n\n".join(context_parts))
+            invocation_messages = [sys_info] + invocation_messages
 
-        # finish_reason = last.response_metadata.get("finish_reason", None)
-        # model_name = last.response_metadata.get("model_name", None)
-        # model_provider = last.response_metadata.get("model_provider", None)
+        result = job_search_agent.invoke({"messages": invocation_messages}, config)
+        result_messages = result.get("messages", [])
+        last = result_messages[-1] if result_messages else AIMessage(content="No response from agent.")
 
-        # input_tokens = last.usage_metadata.get("input_tokens", 0)
-        # output_tokens = last.usage_metadata.get("output_tokens", 0)
-        # total_tokens = last.usage_metadata.get("total_tokens", 0)
-        # output_token_details = last.usage_metadata.get("output_token_details", {})
-        
+        # Update search_ctx if search_jobs_in_db was invoked during this turn
+        new_search_ctx = extract_search_ctx(result_messages)
+        if new_search_ctx is not None:
+            search_ctx = new_search_ctx
+        else:
+            # Check if user requested to reset/clear previous search filters
+            last_human_text = ""
+            for m in reversed(state.get("messages", [])):
+                if isinstance(m, HumanMessage) or getattr(m, "type", None) == "human":
+                    last_human_text = str(m.content).lower()
+                    break
+
+            reset_keywords = [
+                "xóa bộ lọc", "xoa bo loc", "reset filter", "clear filter",
+                "bắt đầu tìm kiếm mới", "bat dau tim kiem moi", "new search", "start fresh"
+            ]
+            if any(kw in last_human_text for kw in reset_keywords):
+                search_ctx = None
+
+        content = _extract_text_content(last.content)
+
         return Command(
             goto="supervisor",
             update={
                 "messages": [AIMessage(content=content, name="job_search")],
                 "search_ctx": search_ctx,
+                "hops": state.get("hops", 0) + 1,
             },
         )
     except Exception as e:
-        return Command(goto="supervisor", update={"error": f"job_search: {e}"})
+        return Command(
+            goto="supervisor",
+            update={"error": f"job_search: {e}"}
+        )

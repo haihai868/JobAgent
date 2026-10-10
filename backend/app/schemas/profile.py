@@ -62,14 +62,14 @@ class CandidateProfileResponse(BaseModel):
     id: uuid.UUID
     user_id: uuid.UUID
     summary: Optional[str] = None
-    target_roles: List[str] = Field(default_factory=list)
-    educations: List[dict] = Field(default_factory=list)
-    skills: List[dict] = Field(default_factory=list)
-    experiences: List[dict] = Field(default_factory=list)
-    projects: List[dict] = Field(default_factory=list)
-    certifications: List[dict] = Field(default_factory=list)
-    languages: List[dict] = Field(default_factory=list)
-    updated_at: datetime
+    target_roles: Optional[List[str]] = Field(default_factory=list)
+    educations: Optional[List[dict]] = Field(default_factory=list)
+    skills: Optional[List[dict]] = Field(default_factory=list)
+    experiences: Optional[List[dict]] = Field(default_factory=list)
+    projects: Optional[List[dict]] = Field(default_factory=list)
+    certifications: Optional[List[dict]] = Field(default_factory=list)
+    languages: Optional[List[dict]] = Field(default_factory=list)
+    updated_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)
 

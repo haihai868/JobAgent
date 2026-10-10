@@ -1,26 +1,53 @@
+"""
+LangGraph orchestrator for the Job Agent.
+
+Nodes:
+  supervisor  - Routes each turn to the appropriate specialised agent.
+  job_search  - Searches for jobs, handles criteria/profile search, pagination, and details.
+  write_agent - Handles profile and saved jobs mutations with HITL confirmation.
+  analysis    - Analyses job/profile fit, skill gaps, and job comparison.
+  clarify     - Prompts user for missing information via interrupt.
+  responder   - Formats final response and handles error fallbacks.
+
+HITL (Human-in-the-Loop):
+  The `write_agent` node calls `interrupt()` before executing mutating tools (save, unsave, profile update).
+  The `clarify` node calls `interrupt()` to request missing information from the user.
+  LangGraph pauses execution and persists state via `SqliteSaver`.
+  Execution resumes when caller passes `Command(resume=...)`.
+"""
+
+import sqlite3
 from langgraph.graph import StateGraph, END, START
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import RetryPolicy
-import sqlite3
 
 from .agents.supervisor import supervisor
-from .agents.job_search_agent import job_search_agent
-from .agents.analysis_agent import analysis_agent
+from .agents.job_search_agent import job_search_node
+from .agents.analysis_agent import analysis_node
+from .agents.write_agent import write_agent
+from .agents.clarify_agent import clarify_node
+from .agents.responder import responder
 from .state import AgentState
 
 
 builder = StateGraph(AgentState)
+
+# Register nodes
 builder.add_node("supervisor", supervisor)
-builder.add_node("job_search", job_search_agent, retry_policy=RetryPolicy(max_attempts=3))
-builder.add_node("analysis", analysis_agent)
-# builder.add_node("clarify", clarify_agent)
-# builder.add_node("responder", responder_agent)
+builder.add_node("job_search", job_search_node, retry_policy=RetryPolicy(max_attempts=3))
+builder.add_node("write_agent", write_agent)
+builder.add_node("analysis", analysis_node)
+builder.add_node("clarify", clarify_node)
+builder.add_node("responder", responder)
 
+# Entry point
 builder.add_edge(START, "supervisor")
-# builder.add_edge("responder", END)
-# các edge còn lại do Command(goto=...) đảm nhiệm
 
-conn = sqlite3.connect('chat_history.sqlite', check_same_thread=False)
+# Final exit edge
+builder.add_edge("responder", END)
+
+# Checkpointer for conversation state persistence and HITL pause/resume
+conn = sqlite3.connect("chat_history.sqlite", check_same_thread=False)
 memory = SqliteSaver(conn)
 
 graph = builder.compile(checkpointer=memory)
