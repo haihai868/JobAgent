@@ -1,5 +1,5 @@
 """
-Example: How to drive the write_agent HITL flow programmatically.
+Example: How to drive the write_db_agent HITL flow programmatically.
 
 This script is NOT a pytest test; run it directly:
 
@@ -51,7 +51,7 @@ def run_hitl_example():
     print("Step 1 — Invoking the graph (first turn)")
     print("=" * 60)
 
-    # The graph will run until write_agent hits interrupt()
+    # The graph will run until write_db_agent hits interrupt()
     result = graph.invoke(initial_state, config)
 
     # Inspect the interrupt payload

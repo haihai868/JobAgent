@@ -3,11 +3,11 @@ Supervisor agent.
 
 Examines the conversation state and routes to the appropriate specialised node:
 
-  job_search   - User wants to find / search for jobs.
-  analysis     - User wants analysis / gap analysis / job-fit evaluation.
-  write_agent  - User wants to mutate data (update profile, save/unsave a job) or view profile/saved jobs.
-  clarify      - Insufficient information; agent needs to ask the user.
-  FINISH       - Task is complete; route to responder.
+  job_search     - User wants to find / search for jobs.
+  analysis       - User wants analysis / gap analysis / job-fit evaluation.
+  write_db_agent - User wants to mutate data (update profile, save/unsave a job) or view profile/saved jobs.
+  clarify        - Insufficient information; agent needs to ask the user.
+  FINISH         - Task is complete; route to responder.
 
 The ``missing_fields`` list is used by the clarify agent to prompt the user
 for the specific information that is missing.
@@ -26,15 +26,15 @@ You are the supervisor of a Job Agent system. Your job is to route the user's
 request to the most appropriate specialised agent.
 
 Available agents:
-  - job_search   : Search for jobs based on criteria or profile, view job details.
-  - analysis     : Analyse job/profile fit, identify skill gaps, or compare jobs.
-  - write_agent  : Perform DB write operations (update profile, save/unsave a job) or view profile/saved jobs.
-  - clarify      : Ask the user for missing information before proceeding.
-  - FINISH       : General conversational responses, greetings, capability discovery, out-of-domain queries, or when the task is fully complete.
+  - job_search     : Search for jobs based on criteria or profile, view job details.
+  - analysis       : Analyse job/profile fit, identify skill gaps, or compare jobs.
+  - write_db_agent : Perform DB write operations (update profile, save/unsave a job) or view profile/saved jobs.
+  - clarify        : Ask the user for missing information before proceeding.
+  - FINISH         : General conversational responses, greetings, capability discovery, out-of-domain queries, or when the task is fully complete.
 
 Rules:
   1. Choose ``FINISH`` for greetings (e.g. "hi", "hello"), capability questions (e.g. "what can you do?"), or out-of-domain requests (e.g. general chit-chat, poetry, cooking, unrelated topics). The responder will handle these directly.
-  2. Choose ``write_agent`` whenever the user wants to view or update their profile, or view, save, or remove saved jobs. If the user refers to a job relatively (e.g. "save job 2", "lưu job đầu tiên"), route to ``write_agent``.
+  2. Choose ``write_db_agent`` whenever the user wants to view or update their profile, or view, save, or remove saved jobs. If the user refers to a job relatively (e.g. "save job 2", "lưu job đầu tiên"), route to ``write_db_agent``.
   3. Choose ``job_search`` for searching jobs (by criteria or profile), refining or paginating searches, resetting filters, or viewing/explaining details of a specific job (including relative references like "job 1", "first job").
   4. Choose ``analysis`` for match scoring, gap analysis, or fit evaluation between candidate profile and job(s).
   5. Choose ``clarify`` only when critical information is missing and cannot be inferred; list the missing fields in ``missing_fields``.
@@ -44,7 +44,7 @@ Rules:
 
 
 class Route(BaseModel):
-    next: Literal["job_search", "write_agent", "analysis", "clarify", "FINISH"]
+    next: Literal["job_search", "write_db_agent", "analysis", "clarify", "FINISH"]
     missing_fields: list[str] = []
     reason: str
 
@@ -66,7 +66,7 @@ def supervisor(state: AgentState) -> Command:
         return Command(goto="responder")
 
     # If the last message is from a worker agent that just finished, route to responder
-    if messages and isinstance(messages[-1], AIMessage) and messages[-1].name in {"job_search", "write_agent", "analysis"}:
+    if messages and isinstance(messages[-1], AIMessage) and messages[-1].name in {"job_search", "write_db_agent", "write_agent", "analysis"}:
         return Command(
             goto="responder",
             update={"next": "FINISH", "hops": hops + 1}

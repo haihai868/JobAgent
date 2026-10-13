@@ -3,14 +3,14 @@ LangGraph orchestrator for the Job Agent.
 
 Nodes:
   supervisor  - Routes each turn to the appropriate specialised agent.
-  job_search  - Searches for jobs, handles criteria/profile search, pagination, and details.
-  write_agent - Handles profile and saved jobs mutations with HITL confirmation.
-  analysis    - Analyses job/profile fit, skill gaps, and job comparison.
-  clarify     - Prompts user for missing information via interrupt.
-  responder   - Formats final response and handles error fallbacks.
+  job_search     - Searches for jobs, handles criteria/profile search, pagination, and details.
+  write_db_agent - Handles profile and saved jobs mutations with HITL confirmation.
+  analysis       - Analyses job/profile fit, skill gaps, and job comparison.
+  clarify        - Prompts user for missing information via interrupt.
+  responder      - Formats final response and handles error fallbacks.
 
 HITL (Human-in-the-Loop):
-  The `write_agent` node calls `interrupt()` before executing mutating tools (save, unsave, profile update).
+  The `write_db_agent` node calls `interrupt()` before executing mutating tools (save, unsave, profile update).
   The `clarify` node calls `interrupt()` to request missing information from the user.
   LangGraph pauses execution and persists state via `SqliteSaver`.
   Execution resumes when caller passes `Command(resume=...)`.
@@ -24,7 +24,7 @@ from langgraph.types import RetryPolicy
 from .agents.supervisor import supervisor
 from .agents.job_search_agent import job_search_node
 from .agents.analysis_agent import analysis_node
-from .agents.write_agent import write_agent
+from .agents.write_db_agent import write_db_agent
 from .agents.clarify_agent import clarify_node
 from .agents.responder import responder
 from .state import AgentState
@@ -35,7 +35,7 @@ builder = StateGraph(AgentState)
 # Register nodes
 builder.add_node("supervisor", supervisor)
 builder.add_node("job_search", job_search_node, retry_policy=RetryPolicy(max_attempts=3))
-builder.add_node("write_agent", write_agent)
+builder.add_node("write_db_agent", write_db_agent)
 builder.add_node("analysis", analysis_node)
 builder.add_node("clarify", clarify_node)
 builder.add_node("responder", responder)

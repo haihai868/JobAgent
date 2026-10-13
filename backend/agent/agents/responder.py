@@ -32,7 +32,7 @@ Respond in the language of the user."""
 STATIC_FALLBACK = "Sorry, the system is experiencing technical difficulties. Please try again in a moment."
 
 # Agents whose output is already formatted and can bypass the responder LLM
-PASSTHROUGH = {"job_search", "write_agent", "saved_jobs", "profile"}
+PASSTHROUGH = {"job_search", "write_db_agent", "write_agent", "saved_jobs", "profile"}
 
 responder_llm = model.with_config(tags=["final_answer"])
 
