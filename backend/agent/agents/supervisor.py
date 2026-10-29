@@ -27,7 +27,7 @@ request to the most appropriate specialised agent.
 
 Available agents:
   - job_search     : Search for jobs based on criteria or profile, view job details.
-  - analysis       : Analyse job/profile fit, identify skill gaps, or compare jobs.
+  - analysis       : Analyse job/profile fit, identify skill gaps, compare jobs, or generate ATS-compliant CV drafts (from profile and/or natural language description).
   - write_db_agent : Perform DB write operations (update profile, save/unsave a job) or view profile/saved jobs.
   - clarify        : Ask the user for missing information before proceeding.
   - FINISH         : General conversational responses, greetings, capability discovery, out-of-domain queries, or when the task is fully complete.
@@ -36,10 +36,25 @@ Rules:
   1. Choose ``FINISH`` for greetings (e.g. "hi", "hello"), capability questions (e.g. "what can you do?"), or out-of-domain requests (e.g. general chit-chat, poetry, cooking, unrelated topics). The responder will handle these directly.
   2. Choose ``write_db_agent`` whenever the user wants to view or update their profile, or view, save, or remove saved jobs. If the user refers to a job relatively (e.g. "save job 2", "lưu job đầu tiên"), route to ``write_db_agent``.
   3. Choose ``job_search`` for searching jobs (by criteria or profile), refining or paginating searches, resetting filters, or viewing/explaining details of a specific job (including relative references like "job 1", "first job").
-  4. Choose ``analysis`` for match scoring, gap analysis, or fit evaluation between candidate profile and job(s).
+  4. Choose ``analysis`` for match scoring, gap analysis, job comparison, or CV draft generation (from candidate profile or natural language).
   5. Choose ``clarify`` only when critical information is missing and cannot be inferred; list the missing fields in ``missing_fields``.
   6. Choose ``FINISH`` once the requested action is complete and the agent has responded.
   7. After 6 hops, always route to FINISH to avoid infinite loops.
+"""
+
+HELP_MESSAGE = """\
+### ⚡ Danh mục Lệnh Tắt Nhanh (Slash Commands)
+
+Bạn có thể sử dụng các lệnh tắt sau để thao tác trực tiếp và chính xác:
+- `/search <từ khóa / tiêu chí>`: Tìm kiếm việc làm nhanh (vd: `/search Python Hanoi`, `/search remote React`).
+- `/match <#số hoặc ID>`: Đánh giá độ phù hợp với công việc (vd: `/match 1`, `/match #1`).
+- `/gap <#số hoặc ID>`: Phân tích chi tiết lỗ hổng kỹ năng (vd: `/gap 1`).
+- `/compare <#1, #2>`: So sánh đa chiều các công việc (vd: `/compare 1, 2`).
+- `/cv [thông tin / #số]`: Sinh bản thảo CV chuẩn ATS từ hồ sơ hoặc ngôn ngữ tự nhiên (vd: `/cv`, `/cv 1`, `/cv 2 năm kinh nghiệm backend`).
+- `/profile` hoặc `/me`: Xem hồ sơ ứng viên cá nhân hiện tại.
+- `/saved`: Xem danh sách việc làm đã lưu.
+- `/clear` hoặc `/reset`: Đặt lại ngữ cảnh hội thoại và bộ lọc tìm kiếm.
+- `/help`: Xem danh mục hướng dẫn các lệnh tắt.
 """
 
 
@@ -70,6 +85,126 @@ def supervisor(state: AgentState) -> Command:
         return Command(
             goto="responder",
             update={"next": "FINISH", "hops": hops + 1}
+        )
+
+    # AG-18: Fast Deterministic Slash Commands Handling
+    last_human_msg = None
+    for m in reversed(messages):
+        if isinstance(m, HumanMessage):
+            last_human_msg = m
+            break
+
+    if last_human_msg and isinstance(last_human_msg.content, str) and last_human_msg.content.strip().startswith("/"):
+        raw_cmd = last_human_msg.content.strip()
+        parts = raw_cmd.split(maxsplit=1)
+        command_name = parts[0].lower()
+        args = parts[1].strip() if len(parts) > 1 else ""
+
+        if command_name in {"/help", "/?"}:
+            return Command(
+                goto="responder",
+                update={
+                    "messages": [AIMessage(content=HELP_MESSAGE, name="responder")],
+                    "next": "FINISH",
+                    "hops": hops + 1,
+                }
+            )
+
+        if command_name in {"/clear", "/reset"}:
+            return Command(
+                goto="responder",
+                update={
+                    "messages": [AIMessage(content="✅ Đã làm mới ngữ cảnh hội thoại và bộ lọc tìm kiếm.", name="responder")],
+                    "search_ctx": {"criteria": {}, "result_job_ids": [], "source": "user"},
+                    "next": "FINISH",
+                    "hops": hops + 1,
+                }
+            )
+
+        if command_name in {"/profile", "/me"}:
+            return Command(
+                goto="write_db_agent",
+                update={
+                    "messages": [HumanMessage(content="Xem hồ sơ ứng viên cá nhân của tôi")],
+                    "next": "write_db_agent",
+                    "hops": hops + 1,
+                }
+            )
+
+        if command_name == "/saved":
+            return Command(
+                goto="write_db_agent",
+                update={
+                    "messages": [HumanMessage(content="Xem danh sách việc làm đã lưu")],
+                    "next": "write_db_agent",
+                    "hops": hops + 1,
+                }
+            )
+
+        if command_name == "/search":
+            search_query = args if args else "việc làm mới nhất"
+            return Command(
+                goto="job_search",
+                update={
+                    "messages": [HumanMessage(content=f"Tìm kiếm việc làm {search_query}")],
+                    "next": "job_search",
+                    "hops": hops + 1,
+                }
+            )
+
+        if command_name == "/match":
+            target = f"job {args}" if args else "công việc gần nhất"
+            return Command(
+                goto="analysis",
+                update={
+                    "messages": [HumanMessage(content=f"Đánh giá mức độ phù hợp với {target}")],
+                    "next": "analysis",
+                    "hops": hops + 1,
+                }
+            )
+
+        if command_name == "/gap":
+            target = f"job {args}" if args else "công việc gần nhất"
+            return Command(
+                goto="analysis",
+                update={
+                    "messages": [HumanMessage(content=f"Phân tích lỗ hổng kỹ năng (skill gap) cho {target}")],
+                    "next": "analysis",
+                    "hops": hops + 1,
+                }
+            )
+
+        if command_name == "/compare":
+            target = args if args else "các công việc đã tìm thấy"
+            return Command(
+                goto="analysis",
+                update={
+                    "messages": [HumanMessage(content=f"So sánh các công việc {target}")],
+                    "next": "analysis",
+                    "hops": hops + 1,
+                }
+            )
+
+        if command_name == "/cv":
+            cv_prompt = f"Sinh bản thảo CV: {args}" if args else "Sinh bản thảo CV chuẩn từ hồ sơ ứng viên cá nhân"
+            return Command(
+                goto="analysis",
+                update={
+                    "messages": [HumanMessage(content=cv_prompt)],
+                    "next": "analysis",
+                    "hops": hops + 1,
+                }
+            )
+
+        # Unknown slash command
+        unknown_msg = f"⚠️ Không nhận diện được lệnh tắt `{command_name}`.\n\n" + HELP_MESSAGE
+        return Command(
+            goto="responder",
+            update={
+                "messages": [AIMessage(content=unknown_msg, name="responder")],
+                "next": "FINISH",
+                "hops": hops + 1,
+            }
         )
 
     # Format call messages ensuring Gemini's requirement that prompts end with a user turn

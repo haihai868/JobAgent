@@ -22,7 +22,7 @@ export const agentService = {
 Tôi có thể hỗ trợ bạn:
 - 🔍 **Tìm kiếm việc làm** theo tiêu chí hoặc tự động đối chiếu với Candidate Profile.
 - 📊 **Đánh giá độ phù hợp (Fit Score)** và **Phân tích lỗ hổng kỹ năng (Skill Gap)** với một JD cụ thể.
-- 💾 **Lưu / Bỏ lưu công việc** hoặc **Cập nhật hồ sơ cá nhân** với cơ chế xác nhận an toàn (*Human-in-the-Loop*).
+- 💾 **Lưu / Bỏ lưu công việc** hoặc **Cập nhật hồ sơ cá nhân** với bước xác nhận an toàn trước khi thực hiện.
 
 Bạn muốn bắt đầu với yêu cầu nào hôm nay?`,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),

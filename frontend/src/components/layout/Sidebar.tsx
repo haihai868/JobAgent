@@ -40,7 +40,7 @@ export const Sidebar: React.FC = () => {
 
       {/* Navigation List */}
       <nav className="sidebar-nav">
-        <div className="nav-section-title">Chức năng chính (MVP)</div>
+        <div className="nav-section-title">Chức năng chính</div>
 
         <button
           className={`nav-item ${activeTab === 'dashboard' ? 'active' : ''}`}
@@ -89,47 +89,47 @@ export const Sidebar: React.FC = () => {
           onClick={() => handleNavClick('assistant')}
         >
           <Sparkles size={18} color="var(--hitl-border)" />
-          <span style={{ color: 'var(--hitl-border)', fontWeight: 600 }}>Trợ lý AI (HITL)</span>
+          <span style={{ color: 'var(--hitl-border)', fontWeight: 600 }}>Trợ lý AI</span>
         </button>
 
-        {/* Roadmap Extensibility Section (Post-MVP Features) */}
+        {/* Upcoming Features Section */}
         <div className="nav-section-title" style={{ marginTop: 16 }}>
-          Mở rộng tương lai (V2 Roadmap)
+          Tính năng sắp ra mắt
         </div>
 
         <div
           className="nav-item"
           style={{ opacity: 0.65, cursor: 'help' }}
-          title="Tính năng AG-15: Giả lập phỏng vấn kỹ thuật và văn hóa với AI"
+          title="Giả lập phỏng vấn kỹ thuật và văn hóa với AI"
         >
           <Bot size={18} />
-          <span>Mock Interview AI</span>
-          <span className="badge" style={{ background: 'rgba(255,255,255,0.06)', color: 'var(--text-dim)' }}>
-            V2
+          <span>Phỏng vấn thử AI</span>
+          <span className="badge" style={{ background: 'rgba(255,255,255,0.06)', color: 'var(--text-dim)', fontSize: '0.65rem' }}>
+            Sắp ra mắt
           </span>
         </div>
 
         <div
           className="nav-item"
           style={{ opacity: 0.65, cursor: 'help' }}
-          title="Tính năng AG-13: Tự động sinh Cover Letter và phái sinh CV bản sao tối ưu riêng cho từng JD"
+          title="Tự động tạo thư ứng tuyển và tối ưu CV theo từng công việc"
         >
           <FileCode size={18} />
-          <span>Auto-Apply Package</span>
-          <span className="badge" style={{ background: 'rgba(255,255,255,0.06)', color: 'var(--text-dim)' }}>
-            V2
+          <span>Tự động nộp đơn</span>
+          <span className="badge" style={{ background: 'rgba(255,255,255,0.06)', color: 'var(--text-dim)', fontSize: '0.65rem' }}>
+            Sắp ra mắt
           </span>
         </div>
 
         <div
           className="nav-item"
           style={{ opacity: 0.65, cursor: 'help' }}
-          title="Tính năng AG-17: Hướng dẫn đàm phán mức lương dựa trên dữ liệu thị trường"
+          title="Hướng dẫn đàm phán mức lương dựa trên dữ liệu thị trường"
         >
           <DollarSign size={18} />
-          <span>Salary Coach</span>
-          <span className="badge" style={{ background: 'rgba(255,255,255,0.06)', color: 'var(--text-dim)' }}>
-            V2
+          <span>Cố vấn lương</span>
+          <span className="badge" style={{ background: 'rgba(255,255,255,0.06)', color: 'var(--text-dim)', fontSize: '0.65rem' }}>
+            Sắp ra mắt
           </span>
         </div>
       </nav>
@@ -157,7 +157,7 @@ export const Sidebar: React.FC = () => {
             }}
           />
           <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-            LangGraph Agent: <strong style={{ color: 'var(--text-main)' }}>Online (7 Nodes)</strong>
+            Hệ thống: <strong style={{ color: 'var(--text-main)' }}>Trực tuyến</strong>
           </div>
         </div>
       </div>

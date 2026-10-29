@@ -7,7 +7,8 @@ from app.models.user import User
 from app.schemas.job import JobSearchRequest, JobSearchResponse, JobDetailResponse
 from app.services.job_service import JobService
 
-from typing import List
+from typing import List, Optional
+from app.api.deps import get_current_user, get_current_user_optional
 
 router = APIRouter(prefix="/jobs", tags=["Job Search & Discovery"])
 
@@ -16,7 +17,7 @@ router = APIRouter(prefix="/jobs", tags=["Job Search & Discovery"])
 def search_jobs(
     request: JobSearchRequest,
     db: Session = Depends(get_db),
-    # current_user: User = Depends(get_current_user)
+    current_user: Optional[User] = Depends(get_current_user_optional)
 ):
     """
     Search job opportunities.
@@ -24,30 +25,31 @@ def search_jobs(
     - use_candidate_profile = true: Automatically pulls skills and target roles from user's Profile for searching.
     - Returns paginated list (page, page_size, total_items, total_pages) with is_saved flag for each job.
     """
-    # return JobService.search_jobs(db, current_user.id, request)
-    return JobService.search_jobs(db, uuid.uuid4(), request)
+    user_id = current_user.id if current_user else uuid.uuid4()
+    return JobService.search_jobs(db, user_id, request)
 
 
 @router.get("/{job_id}", response_model=JobDetailResponse)
 def get_job_detail(
     job_id: uuid.UUID,
     db: Session = Depends(get_db),
-    # current_user: User = Depends(get_current_user)
+    current_user: Optional[User] = Depends(get_current_user_optional)
 ):
     """
     Retrieve full details of a specific job and check whether it is currently saved by user.
     """
-    # return JobService.get_job_detail(db, job_id, current_user.id)
-    return JobService.get_job_detail(db, job_id, uuid.uuid4())
+    user_id = current_user.id if current_user else uuid.uuid4()
+    return JobService.get_job_detail(db, job_id, user_id)
 
 
 @router.get("/random/{num_job}", response_model=List[JobDetailResponse])
 def get_random_jobs(
     num_job: int,
     db: Session = Depends(get_db),
-    # current_user: User = Depends(get_current_user)
+    current_user: Optional[User] = Depends(get_current_user_optional)
 ):
     """
     Retrieve random jobs.
     """
-    return JobService.get_random_jobs(db, uuid.uuid4(), num_job)
+    user_id = current_user.id if current_user else uuid.uuid4()
+    return JobService.get_random_jobs(db, user_id, num_job)

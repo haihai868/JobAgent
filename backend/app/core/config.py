@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     JOB_PROVIDER_API_KEY: str = ""
     JOB_PROVIDER_BASE_URL: str = "https://jsearch.p.rapidapi.com"
 
+    # LLM Settings
+    LLM_PROVIDER: str = "mock"
+    GEMINI_API_KEY: str = ""
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

@@ -11,19 +11,31 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.types import Command
 
 from agent.tools.db_tools import get_job_by_id, get_user_profile_by_id
+from agent.tools.analysis_tools import (
+    analyze_candidate_job_match,
+    analyze_job_skill_gap,
+    compare_jobs_for_candidate,
+    generate_cv_draft_tool,
+)
 from app.integrations.llm import model
 from agent.state import AgentState
 
 ANALYSIS_PROMPT = """\
 You are an AI Career and Job Fit Analyst.
 
-Your purpose is to evaluate candidate profiles against job requirements:
-- Compare candidate skills and experience with job required_skills and preferred_skills.
-- Identify matched strengths and highlighted skill gaps.
-- Provide objective, encouraging advice on fit and readiness.
-- When the user refers to a job by relative position or order (e.g. "job 1", "first job", "job thứ 2"), map it to the corresponding UUID from the recent search result job IDs provided in context (1-indexed).
+Your purpose is to evaluate candidate profiles, perform skill analyses, and generate professional CV drafts:
+- AG-12: Evaluate Candidate–Job Match: Compare skills, calculate Match Score (0-100%), highlight key strengths, missing skills, and provide encouraging, actionable advice.
+- AG-13: Deep Skill Gap Analysis: Categorize missing skills into Critical, Important, and Nice-to-have gaps with concrete recommendations and readiness timeline.
+- AG-14: Multi-Job Comparison: Compare 2 to 5 job postings side-by-side, rank them by match score, and recommend the best choice with strategic priority order.
+- AG-17: Generate CV Draft: Generate a complete ATS-compliant Markdown CV. You can generate it from the Candidate Profile, from the user's natural language descriptions/requirements, or combine both, optionally tailored for a target job.
+- Relative Job References: When the user refers to a job by relative position or order (e.g. "job 1", "first job", "job thứ 2", "so sánh job 1 và job 2", "viết CV cho job 1"), map them to the corresponding UUIDs from the recent search result job IDs provided in context (1-indexed).
+- Always format outputs cleanly in Vietnamese (or user language) with markdown bullet points, bold percentages, and structured sections.
 
 Tools available:
+- `analyze_candidate_job_match`: Direct evaluation of match score (0-100%), strengths, missing skills, and advice.
+- `analyze_job_skill_gap`: In-depth breakdown of skill gaps categorized by criticality with action plan.
+- `compare_jobs_for_candidate`: Multi-job comparative matrix ranking jobs by suitability for candidate.
+- `generate_cv_draft_tool`: Generate structured Markdown CV draft from profile and/or natural language description, tailored for target job.
 - `get_job_by_id`: Retrieve specific job details.
 - `get_user_profile_by_id`: Retrieve candidate profile.
 """
@@ -50,7 +62,14 @@ def _extract_text_content(content: Any) -> str:
 
 analysis_agent = create_agent(
     model,
-    tools=[get_job_by_id, get_user_profile_by_id],
+    tools=[
+        analyze_candidate_job_match,
+        analyze_job_skill_gap,
+        compare_jobs_for_candidate,
+        generate_cv_draft_tool,
+        get_job_by_id,
+        get_user_profile_by_id,
+    ],
     system_prompt=ANALYSIS_PROMPT,
 )
 

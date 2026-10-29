@@ -29,7 +29,7 @@ export const ClarifyCard: React.FC<ClarifyCardProps> = ({ data, onSelectOption }
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--warning)', fontWeight: 700, fontSize: '0.88rem', marginBottom: 8 }}>
         <HelpCircle size={16} />
-        <span>THÔNG TIN CẦN LÀM RÕ (CONVERSATIONAL HITL)</span>
+        <span>THÔNG TIN CẦN LÀM RÕ</span>
       </div>
 
       <p style={{ fontSize: '0.88rem', color: 'var(--text-main)', marginBottom: 12 }}>

@@ -54,7 +54,7 @@ export const AIAssistantDrawer: React.FC = () => {
         {
           id: 'msg_err_' + Date.now(),
           sender: 'assistant',
-          content: 'Xin lỗi, đã xảy ra lỗi kết nối với Agent. Vui lòng thử lại sau giây lát.',
+          content: 'Xin lỗi, đã xảy ra lỗi kết nối với Trợ lý AI. Vui lòng thử lại sau giây lát.',
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         },
       ]);
@@ -63,13 +63,13 @@ export const AIAssistantDrawer: React.FC = () => {
     }
   };
 
-  const handleResumeHITL = async (action: PendingAction, confirmed: boolean) => {
+  const handleConfirmAction = async (action: PendingAction, confirmed: boolean) => {
     setIsLoading(true);
     try {
       const resumeResponse = await agentService.resumeAction(action, confirmed);
       setMessages(prev => [...prev, resumeResponse]);
       if (confirmed) {
-        addToast('Thao tác ghi cơ sở dữ liệu đã hoàn tất thành công!', 'success');
+        addToast('Thao tác đã được thực hiện thành công!', 'success');
       } else {
         addToast('Đã hủy bỏ thao tác.', 'info');
       }
@@ -95,7 +95,7 @@ export const AIAssistantDrawer: React.FC = () => {
         <button
           className="floating-ai-btn"
           onClick={() => setIsAIDrawerOpen(true)}
-          title="Mở Trợ lý Tìm việc AI (Hỗ trợ Human-in-the-Loop)"
+          title="Mở Trợ lý Tìm việc AI"
         >
           <Sparkles size={20} />
           <span>Trợ lý AI</span>
@@ -126,7 +126,7 @@ export const AIAssistantDrawer: React.FC = () => {
                 JobAgent Career Assistant
               </div>
               <div style={{ fontSize: '0.72rem', color: 'var(--hitl-border)', fontWeight: 600 }}>
-                LangGraph Multi-Agent • HITL Guard Active
+                Trợ lý Thông minh • Sẵn sàng hỗ trợ
               </div>
             </div>
           </div>
@@ -188,12 +188,12 @@ export const AIAssistantDrawer: React.FC = () => {
               <div className={`chat-bubble ${msg.sender}`}>
                 <div style={{ whiteSpace: 'pre-line' }}>{msg.content}</div>
 
-                {/* HITL Programmatic Card */}
+                {/* Action Confirmation Card */}
                 {msg.pending_action && (
                   <PendingActionCard
                     action={msg.pending_action}
-                    onConfirm={() => handleResumeHITL(msg.pending_action!, true)}
-                    onCancel={() => handleResumeHITL(msg.pending_action!, false)}
+                    onConfirm={() => handleConfirmAction(msg.pending_action!, true)}
+                    onCancel={() => handleConfirmAction(msg.pending_action!, false)}
                     disabled={isLoading}
                   />
                 )}
@@ -219,7 +219,7 @@ export const AIAssistantDrawer: React.FC = () => {
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', background: 'var(--bg-surface-elevated)', borderRadius: 'var(--radius-md)', alignSelf: 'flex-start', width: 'fit-content' }}>
               <Sparkles size={16} color="var(--primary)" className="spin" />
               <span style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
-                Tác tử đang suy nghĩ & tra cứu dữ liệu...
+                AI đang suy nghĩ & tra cứu dữ liệu...
               </span>
             </div>
           )}

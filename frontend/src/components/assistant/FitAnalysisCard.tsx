@@ -59,7 +59,7 @@ export const FitAnalysisCard: React.FC<FitAnalysisCardProps> = ({ data }) => {
       {/* Strengths */}
       <div style={{ marginBottom: 14 }}>
         <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--success)', display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-          <CheckCircle2 size={15} /> THẾ MẠNH ĐÁP ỨNG TỐT (STRENGTHS)
+          <CheckCircle2 size={15} /> THẾ MẠNH PHÙ HỢP
         </div>
         <ul style={{ paddingLeft: 18, fontSize: '0.82rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
           {data.strengths.map((s, i) => (
@@ -71,7 +71,7 @@ export const FitAnalysisCard: React.FC<FitAnalysisCardProps> = ({ data }) => {
       {/* Skill Gaps */}
       <div style={{ marginBottom: 14 }}>
         <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--warning)', display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-          <AlertCircle size={15} /> LỖ HỔNG KỸ NĂNG CẦN BỔ SUNG (SKILL GAPS)
+          <AlertCircle size={15} /> KỸ NĂNG CẦN BỔ SUNG
         </div>
         <ul style={{ paddingLeft: 18, fontSize: '0.82rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
           {data.skill_gaps.map((g, i) => (

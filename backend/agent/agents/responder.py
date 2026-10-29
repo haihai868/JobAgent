@@ -32,7 +32,7 @@ Respond in the language of the user."""
 STATIC_FALLBACK = "Sorry, the system is experiencing technical difficulties. Please try again in a moment."
 
 # Agents whose output is already formatted and can bypass the responder LLM
-PASSTHROUGH = {"job_search", "write_db_agent", "write_agent", "saved_jobs", "profile"}
+PASSTHROUGH = {"job_search", "write_db_agent", "write_agent", "saved_jobs", "profile", "analysis"}
 
 responder_llm = model.with_config(tags=["final_answer"])
 
@@ -53,6 +53,10 @@ def responder(state: AgentState) -> dict:
     user_msg = turn[0] if turn else HumanMessage(content="")
     outputs = agent_outputs(turn)
     error = state.get("error")
+
+    for m in reversed(turn):
+        if m.type == "ai" and m.name == "responder":
+            return {"final_answer": str(m.content)}
 
     # Log error if present
     if error:

@@ -51,8 +51,8 @@ export const DashboardHome: React.FC = () => {
       >
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-            <span className="badge badge-hitl">AI Career Intelligence Active</span>
-            <span style={{ fontSize: '0.8rem', color: 'var(--text-dim)' }}>Hệ thống đa tác tử đã sẵn sàng</span>
+            <span className="badge badge-hitl">AI Career Intelligence</span>
+            <span style={{ fontSize: '0.8rem', color: 'var(--text-dim)' }}>Trợ lý AI đã sẵn sàng hỗ trợ</span>
           </div>
           <h1 style={{ fontSize: '1.85rem', marginBottom: 10, color: 'var(--text-main)' }}>
             Chào mừng trở lại, {user?.full_name || 'Trần Hải'}! 👋

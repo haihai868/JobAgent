@@ -98,12 +98,30 @@ class CVService:
 
         
         # if update_profile true, extract text from cv and update candidate profile
-        if update_profile:
-            profile_extraction_service = ProfileExtractionService(settings.LLM_PROVIDER)
-            profile = profile_extraction_service.extract(user_id, raw_text)
-            db.add(profile)
+        if update_profile and raw_text and len(raw_text.strip()) > 20:
+            profile_extraction_service = ProfileExtractionService()
+            extracted = profile_extraction_service.extract(user_id, raw_text)
+            existing_profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == user_id).first()
+            if existing_profile:
+                if extracted.summary:
+                    existing_profile.summary = extracted.summary
+                if extracted.target_roles:
+                    existing_profile.target_roles = extracted.target_roles
+                if extracted.skills:
+                    existing_profile.skills = extracted.skills
+                if extracted.educations:
+                    existing_profile.educations = extracted.educations
+                if extracted.experiences:
+                    existing_profile.experiences = extracted.experiences
+                if extracted.projects:
+                    existing_profile.projects = extracted.projects
+                if extracted.certifications:
+                    existing_profile.certifications = extracted.certifications
+                if extracted.languages:
+                    existing_profile.languages = extracted.languages
+            else:
+                db.add(extracted)
             db.commit()
-            db.refresh(profile)
             
 
         db.commit()
