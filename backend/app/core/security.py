@@ -54,8 +54,11 @@ def create_refresh_token(subject: str | Any, expires_delta: Optional[timedelta] 
 
 def decode_token(token: str) -> Optional[dict]:
     """Decode and validate JWT token."""
+    if not token:
+        return None
+    cleaned_token = token.strip().strip('"').strip("'")
     try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        payload = jwt.decode(cleaned_token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
         return payload
     except JWTError:
         return None

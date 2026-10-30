@@ -1,5 +1,5 @@
 import { ChatMessage, PendingAction, ClarifyData, FitAnalysisData, SkillGapData, ComparisonData, CVDraftData } from '../types';
-import { apiService } from './api';
+import { apiService, getToken } from './api';
 import { initialJobs } from './mockData';
 
 const API_BASE = (import.meta.env?.VITE_API_URL as string) || 'http://localhost:8000/api/v1';
@@ -27,11 +27,11 @@ export const agentService = {
       sender: 'assistant',
       content: `Xin chào! Tôi là **JobAgent AI** — Trợ lý định hướng nghề nghiệp và tìm việc làm thông minh.
 Tôi có thể hỗ trợ bạn:
-- 🔍 **Tìm kiếm việc làm** theo kỹ năng, vị trí hoặc tự động đối chiếu từ hồ sơ cá nhân.
-- 🎯 **Đánh giá mức độ phù hợp** (\`/match\`) và **Phân tích lỗ hổng kỹ năng chi tiết** (\`/gap\`).
-- ⚖️ **So sánh đối chiếu đa chiều 2–5 công việc** (\`/compare\`).
-- 📄 **Tự động may đo bản thảo CV chuẩn ATS** (\`/cv\`).
-- 💾 **Lưu việc làm** hoặc **Cập nhật hồ sơ** với xác nhận rõ ràng trước khi thực thi.
+- **Tìm kiếm việc làm** theo kỹ năng, vị trí hoặc tự động đối chiếu từ hồ sơ cá nhân.
+- **Đánh giá mức độ phù hợp** (\`/match\`) và **Phân tích lỗ hổng kỹ năng chi tiết** (\`/gap\`).
+- **So sánh đối chiếu đa chiều 2–5 công việc** (\`/compare\`).
+- **Tự động may đo bản thảo CV chuẩn ATS** (\`/cv\`).
+- **Lưu việc làm** hoặc **Cập nhật hồ sơ** với xác nhận rõ ràng trước khi thực thi.
 
 Gõ lệnh nhanh \`/help\` hoặc nhấn các gợi ý bên dưới để bắt đầu!`,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -44,7 +44,7 @@ Gõ lệnh nhanh \`/help\` hoặc nhấn các gợi ý bên dưới để bắt 
   ): Promise<ChatMessage> => {
     const threadId = getThreadId();
     const queryLower = userQuery.toLowerCase().trim();
-    const token = localStorage.getItem('jobagent_token');
+    const token = getToken();
 
     // 1. Try real backend agent API
     try {
@@ -85,7 +85,7 @@ Gõ lệnh nhanh \`/help\` hoặc nhấn các gợi ý bên dưới để bắt 
       return {
         id: 'msg_' + Date.now(),
         sender: 'assistant',
-        content: `### 🤖 Danh sách Lệnh Nhanh (Slash Commands)
+        content: `### Danh sách Lệnh Nhanh (Slash Commands)
 - \`/search [từ khóa]\`: Tìm việc làm phù hợp theo tiêu chí hoặc kỹ năng.
 - \`/match [tên job hoặc số #]\`: Đánh giá mức độ phù hợp và độ tương thích với JD.
 - \`/gap [tên job hoặc số #]\`: Phân tích sâu lỗ hổng kỹ năng & lộ trình bổ sung 4 bước.
@@ -139,7 +139,7 @@ Gõ lệnh nhanh \`/help\` hoặc nhấn các gợi ý bên dưới để bắt 
 
     // Slash Command /saved
     if (queryLower === '/saved' || queryLower.includes('danh sách lưu')) {
-      const token = localStorage.getItem('jobagent_token');
+      const token = getToken();
       if (!token) {
         return {
           id: 'msg_' + Date.now(),
@@ -314,7 +314,7 @@ Gõ lệnh nhanh \`/help\` hoặc nhấn các gợi ý bên dưới để bắt 
    - Mức lương: 16M - 24M VND
    - Kỹ năng chính: ${matchingJobs[2].required_skills.join(', ')}
 
-💡 *Gợi ý lệnh nhanh:*
+ *Gợi ý lệnh nhanh:*
 - Gõ \`/match #1\` để đánh giá độ phù hợp.
 - Gõ \`/gap #1\` để xem phân tích lỗ hổng kỹ năng và kế hoạch học tập.
 - Gõ \`/compare 1, 2\` để so sánh 2 vị trí này.
@@ -329,7 +329,7 @@ Gõ lệnh nhanh \`/help\` hoặc nhấn các gợi ý bên dưới để bắt 
     confirmed: boolean
   ): Promise<ChatMessage> => {
     const threadId = getThreadId();
-    const token = localStorage.getItem('jobagent_token');
+    const token = getToken();
 
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };

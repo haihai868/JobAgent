@@ -29,8 +29,31 @@ function setStored<T>(key: string, value: T): void {
   }
 }
 
+export function getToken(): string | null {
+  const t = localStorage.getItem(STORAGE_KEYS.TOKEN);
+  if (!t) return null;
+  const trimmed = t.trim();
+  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return trimmed.slice(1, -1);
+    }
+  }
+  return trimmed;
+}
+
+export function setToken(token: string): void {
+  const clean = token.trim().replace(/^["']|["']$/g, '');
+  localStorage.setItem(STORAGE_KEYS.TOKEN, clean);
+}
+
+export function removeToken(): void {
+  localStorage.removeItem(STORAGE_KEYS.TOKEN);
+}
+
 function getAuthHeaders(): Record<string, string> {
-  const token = localStorage.getItem(STORAGE_KEYS.TOKEN);
+  const token = getToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
@@ -43,7 +66,7 @@ function getAuthHeaders(): Record<string, string> {
 export const apiService = {
   // Authentication
   getUser: async (): Promise<User | null> => {
-    const token = localStorage.getItem(STORAGE_KEYS.TOKEN);
+    const token = getToken();
     if (!token) {
       // Clear legacy mock user if token is missing
       localStorage.removeItem(STORAGE_KEYS.USER);
@@ -52,10 +75,7 @@ export const apiService = {
 
     try {
       const res = await fetch(`${API_BASE}/auth/me`, {
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`,
-        },
+        headers: getAuthHeaders(),
       });
       if (res.ok) {
         const data = await res.json();
@@ -70,7 +90,7 @@ export const apiService = {
         return user;
       } else if (res.status === 401) {
         // Token expired or invalid
-        localStorage.removeItem(STORAGE_KEYS.TOKEN);
+        removeToken();
         localStorage.removeItem(STORAGE_KEYS.USER);
         return null;
       }
@@ -92,16 +112,13 @@ export const apiService = {
       if (res.ok) {
         const tokenData = await res.json();
         const token = tokenData.access_token;
-        setStored(STORAGE_KEYS.TOKEN, token);
+        setToken(token);
 
         // Fetch user info from /auth/me
         let user: User;
         try {
           const meRes = await fetch(`${API_BASE}/auth/me`, {
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${token}`,
-            },
+            headers: getAuthHeaders(),
           });
           if (meRes.ok) {
             const meData = await meRes.json();
@@ -148,7 +165,7 @@ export const apiService = {
       };
       const token = 'jwt_token_sample_' + Date.now();
       setStored(STORAGE_KEYS.USER, user);
-      setStored(STORAGE_KEYS.TOKEN, token);
+      setToken(token);
       return { user, token };
     }
   },
@@ -159,9 +176,9 @@ export const apiService = {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: email.trim(),
+          email,
           password,
-          full_name: fullName.trim(),
+          full_name: fullName,
         }),
       });
 
@@ -185,13 +202,13 @@ export const apiService = {
       };
       const token = 'jwt_token_sample_' + Date.now();
       setStored(STORAGE_KEYS.USER, user);
-      setStored(STORAGE_KEYS.TOKEN, token);
+      setToken(token);
       return { user, token };
     }
   },
 
   logout: async (): Promise<void> => {
-    localStorage.removeItem(STORAGE_KEYS.TOKEN);
+    removeToken();
     localStorage.removeItem(STORAGE_KEYS.USER);
     localStorage.removeItem(STORAGE_KEYS.PROFILE);
     localStorage.removeItem(STORAGE_KEYS.CVS);
@@ -200,7 +217,7 @@ export const apiService = {
 
   // Candidate Profile
   getProfile: async (): Promise<CandidateProfile | null> => {
-    const token = localStorage.getItem(STORAGE_KEYS.TOKEN);
+    const token = getToken();
     if (!token) {
       return null;
     }
@@ -254,7 +271,7 @@ export const apiService = {
 
   // CV Management
   getCVs: async (): Promise<CV[]> => {
-    const token = localStorage.getItem(STORAGE_KEYS.TOKEN);
+    const token = getToken();
     if (!token) {
       return [];
     }
@@ -280,7 +297,7 @@ export const apiService = {
       formData.append('file', file);
       formData.append('update_profile', String(syncToProfile));
 
-      const token = localStorage.getItem(STORAGE_KEYS.TOKEN);
+      const token = getToken();
       const res = await fetch(`${API_BASE}/cvs`, {
         method: 'POST',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -409,7 +426,7 @@ export const apiService = {
       // Fallback
     }
 
-    const token = localStorage.getItem(STORAGE_KEYS.TOKEN);
+    const token = getToken();
     const saved = token ? getStored<SavedJob[]>(STORAGE_KEYS.SAVED_JOBS, []) : [];
     const savedJobIds = new Set(saved.map(s => s.job_id));
 
@@ -452,7 +469,7 @@ export const apiService = {
 
   // Saved Jobs (Bookmark)
   getSavedJobs: async (): Promise<SavedJob[]> => {
-    const token = localStorage.getItem(STORAGE_KEYS.TOKEN);
+    const token = getToken();
     if (!token) {
       return [];
     }
