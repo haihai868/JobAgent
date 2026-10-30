@@ -134,10 +134,64 @@ export interface ClarifyData {
 export interface FitAnalysisData {
   job_id: string;
   job_title: string;
+  company?: string;
+  location?: string;
   score: number;
+  fit_level?: string;
+  matched_skills?: string[];
+  missing_skills?: string[];
   strengths: string[];
   skill_gaps: string[];
   advice: string;
+}
+
+export interface SkillGapItem {
+  skill: string;
+  importance: 'Critical' | 'Important' | 'Nice-to-have' | string;
+  reason: string;
+  recommendation: string;
+}
+
+export interface SkillGapData {
+  job_id: string;
+  job_title: string;
+  company: string;
+  overall_score: number;
+  readiness_timeline: string;
+  critical_gaps: SkillGapItem[];
+  important_gaps: SkillGapItem[];
+  nice_to_have_gaps: SkillGapItem[];
+  action_plan: string[];
+}
+
+export interface ComparisonItem {
+  rank: number;
+  job_id: string;
+  job_title: string;
+  company: string;
+  location?: string;
+  employment_type?: string;
+  is_remote: boolean;
+  score: number;
+  fit_level: string;
+  key_strengths: string[];
+  key_gaps: string[];
+}
+
+export interface ComparisonData {
+  total_jobs: number;
+  best_choice: ComparisonItem;
+  ranking: ComparisonItem[];
+  summary_advice: string;
+}
+
+export interface CVDraftData {
+  title: string;
+  markdown_content: string;
+  target_job_title?: string;
+  target_company?: string;
+  highlights: string[];
+  structured_data?: Record<string, any>;
 }
 
 export interface ChatMessage {
@@ -148,5 +202,8 @@ export interface ChatMessage {
   pending_action?: PendingAction;
   clarify_data?: ClarifyData;
   fit_analysis?: FitAnalysisData;
+  skill_gap_analysis?: SkillGapData;
+  job_comparison?: ComparisonData;
+  cv_draft?: CVDraftData;
   referenced_job_ids?: string[];
 }

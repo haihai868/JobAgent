@@ -1,9 +1,9 @@
 import { CV, CandidateProfile, Job, SavedJob, User } from '../types';
 
 export const initialUser: User = {
-  id: 'usr_88921a4f',
-  email: 'hai.tran@example.com',
-  full_name: 'Trần Hải',
+  id: 'usr_demo',
+  email: 'demo@jobagent.ai',
+  full_name: 'Người dùng Demo',
   is_active: true,
   created_at: '2026-10-01T08:00:00Z',
 };
@@ -70,8 +70,8 @@ export const initialCVs: CV[] = [
   {
     id: 'cv_001_backend',
     user_id: 'usr_88921a4f',
-    file_name: 'TranHai_CV_Backend_Python_2026.pdf',
-    file_path: '/storage/cvs/TranHai_CV_Backend_Python_2026.pdf',
+    file_name: 'CV_Backend_Python_2026.pdf',
+    file_path: '/storage/cvs/CV_Backend_Python_2026.pdf',
     file_type: 'pdf',
     file_size: 1845200,
     status: 'COMPLETED',
@@ -81,8 +81,8 @@ export const initialCVs: CV[] = [
   {
     id: 'cv_002_devops',
     user_id: 'usr_88921a4f',
-    file_name: 'TranHai_CV_DevOps_Cloud.docx',
-    file_path: '/storage/cvs/TranHai_CV_DevOps_Cloud.docx',
+    file_name: 'CV_DevOps_Cloud.docx',
+    file_path: '/storage/cvs/CV_DevOps_Cloud.docx',
     file_type: 'docx',
     file_size: 2140000,
     status: 'COMPLETED',
@@ -92,8 +92,8 @@ export const initialCVs: CV[] = [
   {
     id: 'cv_003_draft',
     user_id: 'usr_88921a4f',
-    file_name: 'TranHai_CV_AI_Engineer_Draft.pdf',
-    file_path: '/storage/cvs/TranHai_CV_AI_Engineer_Draft.pdf',
+    file_name: 'CV_AI_Engineer_Draft.pdf',
+    file_path: '/storage/cvs/CV_AI_Engineer_Draft.pdf',
     file_type: 'pdf',
     file_size: 1420500,
     status: 'COMPLETED',

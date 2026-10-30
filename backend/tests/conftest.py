@@ -1,5 +1,9 @@
 import sys
+import os
 from pathlib import Path
+
+# Mark test environment so LLM calls are mocked and don't make network calls
+os.environ["TESTING"] = "1"
 
 # Ensure app module can be imported
 backend_dir = str(Path(__file__).resolve().parent.parent)
@@ -7,7 +11,6 @@ if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
 import pytest
-import os
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker

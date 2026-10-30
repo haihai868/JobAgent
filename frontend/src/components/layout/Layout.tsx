@@ -9,6 +9,7 @@ import { ProfileEditor } from '../profile/ProfileEditor';
 import { JobsView } from '../jobs/JobsView';
 import { SavedJobsList } from '../saved/SavedJobsList';
 import { AIAssistantDrawer } from '../assistant/AIAssistantDrawer';
+import { AuthModal } from '../auth/AuthModal';
 
 export const Layout: React.FC = () => {
   const { activeTab } = useApp();
@@ -42,6 +43,7 @@ export const Layout: React.FC = () => {
         </main>
         <AIAssistantDrawer />
         <ToastContainer />
+        <AuthModal />
       </div>
     </div>
   );

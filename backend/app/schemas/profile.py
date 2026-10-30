@@ -21,7 +21,8 @@ class SkillItem(BaseModel):
 
 class ExperienceItem(BaseModel):
     company: str
-    role: str
+    role: Optional[str] = None
+    position: Optional[str] = None
     start_date: Optional[str] = None
     end_date: Optional[str] = None
     description: Optional[str] = None

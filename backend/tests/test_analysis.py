@@ -222,3 +222,45 @@ def test_ag18_slash_commands_routing(client):
     assert cmd_unknown.goto == "responder"
     assert "⚠️" in cmd_unknown.update["messages"][0].content
 
+
+def test_agent_chat_and_resume_endpoints(client):
+    headers, jobs = _setup_candidate_and_jobs(client)
+
+    # 1. Chat with /help
+    res_help = client.post("/api/v1/agent/chat", json={"query": "/help"}, headers=headers)
+    assert res_help.status_code == 200
+    assert "/search" in res_help.json()["final_answer"]
+
+    # 2. Chat with /match
+    res_match = client.post("/api/v1/agent/chat", json={"query": "/match 1"}, headers=headers)
+    assert res_match.status_code == 200
+    assert "fit_analysis" in res_match.json()
+    assert res_match.json()["fit_analysis"]["score"] > 0
+
+    # 3. Chat with /gap
+    res_gap = client.post("/api/v1/agent/chat", json={"query": "/gap 1"}, headers=headers)
+    assert res_gap.status_code == 200
+    assert "skill_gap_analysis" in res_gap.json()
+
+    # 4. Chat with /compare
+    res_cmp = client.post("/api/v1/agent/chat", json={"query": "/compare 1, 2"}, headers=headers)
+    assert res_cmp.status_code == 200
+    assert "job_comparison" in res_cmp.json()
+
+    # 5. Chat with /cv
+    res_cv = client.post("/api/v1/agent/chat", json={"query": "/cv Kỹ sư Python"}, headers=headers)
+    assert res_cv.status_code == 200
+    assert "cv_draft" in res_cv.json()
+
+    # 6. Chat with mutation triggering pending_action
+    res_save = client.post("/api/v1/agent/chat", json={"query": "Lưu job 1 giúp tôi"}, headers=headers)
+    assert res_save.status_code == 200
+    assert "pending_action" in res_save.json()
+    assert res_save.json()["pending_action"]["tool_name"] == "save_job"
+
+    # 7. Resume action
+    res_resume = client.post("/api/v1/agent/resume", json={"thread_id": "test_th_1", "resume_value": True}, headers=headers)
+    assert res_resume.status_code == 200
+    assert "final_answer" in res_resume.json()
+
+

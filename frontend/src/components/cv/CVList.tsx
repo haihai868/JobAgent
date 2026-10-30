@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import { useAuth } from '../../context/AuthContext';
 import {
   FileText,
   UploadCloud,
@@ -13,8 +14,30 @@ import { UploadCVModal } from './UploadCVModal';
 
 export const CVList: React.FC = () => {
   const { cvs, deleteCV, extractCVToProfile } = useApp();
+  const { isAuthenticated, openAuthModal } = useAuth();
   const [isUploadOpen, setIsUploadOpen] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  if (!isAuthenticated) {
+    return (
+      <div style={{ textAlign: 'center', padding: '64px 20px' }}>
+        <div className="card" style={{ maxWidth: 520, margin: '0 auto', padding: '48px 32px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
+          <div style={{ width: 64, height: 64, borderRadius: '50%', background: 'rgba(99, 102, 241, 0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--primary)' }}>
+            <FileText size={32} />
+          </div>
+          <h2 style={{ fontSize: '1.35rem', color: 'var(--text-main)', margin: 0 }}>
+            Quản Lý CV Cá Nhân
+          </h2>
+          <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)', lineHeight: 1.6, margin: 0 }}>
+            Tệp CV và dữ liệu ứng tuyển được lưu trữ riêng biệt cho từng tài khoản. Vui lòng đăng nhập để xem danh sách CV và tải lên các bản CV mới của bạn.
+          </p>
+          <button className="btn btn-primary" onClick={() => openAuthModal('login')} style={{ marginTop: 8 }}>
+            Đăng nhập để xem CV
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const confirmDelete = async (id: string) => {
     if (window.confirm('Bạn có chắc chắn muốn xóa file CV này? Lưu ý: Dữ liệu trong Candidate Profile của bạn sẽ được giữ nguyên hoàn toàn.')) {

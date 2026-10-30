@@ -1,14 +1,37 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import { useAuth } from '../../context/AuthContext';
 import { Bookmark, Sparkles, Building2, MapPin, Trash2, Edit3, Check, ExternalLink } from 'lucide-react';
 import { JobDetailModal } from '../jobs/JobDetailModal';
 import { Job, SavedJob } from '../../types';
 
 export const SavedJobsList: React.FC = () => {
   const { savedJobs, toggleSaveJob, updateJobNote, openAIDrawerWithPrompt, setActiveTab } = useApp();
+  const { isAuthenticated, openAuthModal } = useAuth();
   const [selectedJob, setSelectedJob] = useState<Job | null>(null);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [noteText, setNoteText] = useState<string>('');
+
+  if (!isAuthenticated) {
+    return (
+      <div style={{ textAlign: 'center', padding: '64px 20px' }}>
+        <div className="card" style={{ maxWidth: 520, margin: '0 auto', padding: '48px 32px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
+          <div style={{ width: 64, height: 64, borderRadius: '50%', background: 'rgba(99, 102, 241, 0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--primary)' }}>
+            <Bookmark size={32} />
+          </div>
+          <h2 style={{ fontSize: '1.35rem', color: 'var(--text-main)', margin: 0 }}>
+            Việc Làm Đã Lưu
+          </h2>
+          <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)', lineHeight: 1.6, margin: 0 }}>
+            Danh sách việc làm quan tâm (Shortlist) và các ghi chú chuẩn bị phỏng vấn được gắn liền với tài khoản cá nhân. Vui lòng đăng nhập để xem danh sách của bạn.
+          </p>
+          <button className="btn btn-primary" onClick={() => openAuthModal('login')} style={{ marginTop: 8 }}>
+            Đăng nhập để xem Việc làm đã lưu
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const handleStartEditNote = (saved: SavedJob) => {
     setEditingNoteId(saved.id);

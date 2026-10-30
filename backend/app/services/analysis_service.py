@@ -1,5 +1,6 @@
 import uuid
 import re
+import os
 from typing import List, Dict, Any, Optional, Set
 from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
@@ -379,56 +380,58 @@ class AnalysisService:
         if natural_language_input:
             highlights.append("Đã trích xuất và kết hợp các thông tin bổ sung từ mô tả bằng ngôn ngữ tự nhiên của bạn.")
 
-        # Try generating via LLM if available and responsive
+        # Try generating via LLM if available, not in test mode, and API key present
         llm_markdown: Optional[str] = None
-        try:
-            if model:
-                from langchain_core.messages import SystemMessage, HumanMessage
-                sys_prompt = (
-                    "Bạn là chuyên gia tư vấn viết CV và tối ưu hồ sơ nghề nghiệp hàng đầu. "
-                    "Hãy sinh một bản thảo CV đầy đủ, ấn tượng, chuyên nghiệp bằng định dạng Markdown chuẩn ATS. "
-                    f"Ngôn ngữ trình bày: {'Tiếng Việt' if language == 'vi' else 'English'}.\n\n"
-                    "Yêu cầu:\n"
-                    "1. Bố cục đầy đủ: Header liên hệ, Tóm tắt mục tiêu (Professional Summary), Kỹ năng chuyên môn (Technical Skills), "
-                    "Kinh nghiệm làm việc (viết theo mô hình STAR có số liệu định lượng), Dự án nổi bật, Học vấn & Chứng chỉ, Ngoại ngữ.\n"
-                    "2. Nếu có mô tả ngôn ngữ tự nhiên từ người dùng, hãy tích hợp một cách trung thực và làm nổi bật các chi tiết đó.\n"
-                    "3. Nếu có vị trí mục tiêu, hãy điều chỉnh tiêu đề và từ khóa để làm nổi bật sự phù hợp tối đa."
-                )
-
-                user_context = [
-                    f"Họ tên: {user_name}",
-                    f"Email: {user_email}",
-                    f"Vị trí mục tiêu: {target_role}",
-                ]
-                if summary:
-                    user_context.append(f"Tóm tắt hiện tại: {summary}")
-                if skills:
-                    user_context.append(f"Kỹ năng hiện có: {', '.join(skills)}")
-                if experiences:
-                    user_context.append(f"Kinh nghiệm làm việc: {experiences}")
-                if projects:
-                    user_context.append(f"Dự án nổi bật: {projects}")
-                if educations:
-                    user_context.append(f"Học vấn: {educations}")
-                if job:
-                    user_context.append(
-                        f"Công việc mục tiêu: {job.title} tại {job.company}\n"
-                        f"Mô tả JD: {job.description}\n"
-                        f"Kỹ năng yêu cầu: {job.required_skills}\n"
-                        f"Kỹ năng ưu tiên: {job.preferred_skills}"
+        is_testing = os.getenv("TESTING") == "1" or not os.getenv("GEMINI_API_KEY")
+        if not is_testing:
+            try:
+                if model:
+                    from langchain_core.messages import SystemMessage, HumanMessage
+                    sys_prompt = (
+                        "Bạn là chuyên gia tư vấn viết CV và tối ưu hồ sơ nghề nghiệp hàng đầu. "
+                        "Hãy sinh một bản thảo CV đầy đủ, ấn tượng, chuyên nghiệp bằng định dạng Markdown chuẩn ATS. "
+                        f"Ngôn ngữ trình bày: {'Tiếng Việt' if language == 'vi' else 'English'}.\n\n"
+                        "Yêu cầu:\n"
+                        "1. Bố cục đầy đủ: Header liên hệ, Tóm tắt mục tiêu (Professional Summary), Kỹ năng chuyên môn (Technical Skills), "
+                        "Kinh nghiệm làm việc (viết theo mô hình STAR có số liệu định lượng), Dự án nổi bật, Học vấn & Chứng chỉ, Ngoại ngữ.\n"
+                        "2. Nếu có mô tả ngôn ngữ tự nhiên từ người dùng, hãy tích hợp một cách trung thực và làm nổi bật các chi tiết đó.\n"
+                        "3. Nếu có vị trí mục tiêu, hãy điều chỉnh tiêu đề và từ khóa để làm nổi bật sự phù hợp tối đa."
                     )
-                if natural_language_input:
-                    user_context.append(f"Yêu cầu / Mô tả bổ sung bằng ngôn ngữ tự nhiên của ứng viên:\n{natural_language_input}")
 
-                prompt_content = "\n\n".join(user_context)
-                response = model.invoke([
-                    SystemMessage(content=sys_prompt),
-                    HumanMessage(content=prompt_content)
-                ])
-                if response and response.content:
-                    llm_markdown = response.content if isinstance(response.content, str) else str(response.content)
-        except Exception:
-            llm_markdown = None
+                    user_context = [
+                        f"Họ tên: {user_name}",
+                        f"Email: {user_email}",
+                        f"Vị trí mục tiêu: {target_role}",
+                    ]
+                    if summary:
+                        user_context.append(f"Tóm tắt hiện tại: {summary}")
+                    if skills:
+                        user_context.append(f"Kỹ năng hiện có: {', '.join(skills)}")
+                    if experiences:
+                        user_context.append(f"Kinh nghiệm làm việc: {experiences}")
+                    if projects:
+                        user_context.append(f"Dự án nổi bật: {projects}")
+                    if educations:
+                        user_context.append(f"Học vấn: {educations}")
+                    if job:
+                        user_context.append(
+                            f"Công việc mục tiêu: {job.title} tại {job.company}\n"
+                            f"Mô tả JD: {job.description}\n"
+                            f"Kỹ năng yêu cầu: {job.required_skills}\n"
+                            f"Kỹ năng ưu tiên: {job.preferred_skills}"
+                        )
+                    if natural_language_input:
+                        user_context.append(f"Yêu cầu / Mô tả bổ sung bằng ngôn ngữ tự nhiên của ứng viên:\n{natural_language_input}")
+
+                    prompt_content = "\n\n".join(user_context)
+                    response = model.invoke([
+                        SystemMessage(content=sys_prompt),
+                        HumanMessage(content=prompt_content)
+                    ])
+                    if response and response.content:
+                        llm_markdown = response.content if isinstance(response.content, str) else str(response.content)
+            except Exception:
+                llm_markdown = None
 
         # Robust Fallback Markdown Template Builder
         if not llm_markdown or len(llm_markdown.strip()) < 50:
