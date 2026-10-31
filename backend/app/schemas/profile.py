@@ -1,10 +1,12 @@
 import uuid
 from datetime import datetime
-from typing import Optional, List
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Optional, List, Union, Any
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class EducationItem(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     school: str = Field(..., description="Institution / School name")
     degree: Optional[str] = Field(None, description="Degree / Qualification")
     field_of_study: Optional[str] = Field(None, description="Major / Field of study")
@@ -12,14 +14,39 @@ class EducationItem(BaseModel):
     end_year: Optional[int] = None
     gpa: Optional[float] = None
 
+    @field_validator("start_year", "end_year", mode="before")
+    @classmethod
+    def parse_year(cls, v: Any) -> Optional[int]:
+        if v == "" or v is None:
+            return None
+        try:
+            return int(v)
+        except (ValueError, TypeError):
+            return None
+
+    @field_validator("gpa", mode="before")
+    @classmethod
+    def parse_gpa(cls, v: Any) -> Optional[float]:
+        if v == "" or v is None:
+            return None
+        try:
+            return float(v)
+        except (ValueError, TypeError):
+            return None
+
 
 class SkillItem(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     name: str = Field(..., description="Skill name (e.g. Python, Docker)")
     category: Optional[str] = Field("technical", description="technical / soft")
     level: Optional[str] = Field(None, description="junior / intermediate / senior / basic")
+    years: Optional[Union[int, float, str]] = None
 
 
 class ExperienceItem(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     company: str
     role: Optional[str] = None
     position: Optional[str] = None
@@ -28,8 +55,15 @@ class ExperienceItem(BaseModel):
     description: Optional[str] = None
     technologies: List[str] = Field(default_factory=list)
 
+    @field_validator("position", mode="before")
+    @classmethod
+    def parse_position(cls, v: Any, info) -> Optional[str]:
+        return str(v) if v is not None else None
+
 
 class ProjectItem(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     name: str
     role: Optional[str] = None
     description: Optional[str] = None
@@ -38,25 +72,31 @@ class ProjectItem(BaseModel):
 
 
 class CertificationItem(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     name: str
     issuer: Optional[str] = None
     issue_date: Optional[str] = None
 
 
 class LanguageItem(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     language: str
     proficiency: Optional[str] = None
 
 
 class CandidateProfileUpdate(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     summary: Optional[str] = None
     target_roles: Optional[List[str]] = None
-    educations: Optional[List[EducationItem]] = None
-    skills: Optional[List[SkillItem]] = None
-    experiences: Optional[List[ExperienceItem]] = None
-    projects: Optional[List[ProjectItem]] = None
-    certifications: Optional[List[CertificationItem]] = None
-    languages: Optional[List[LanguageItem]] = None
+    educations: Optional[List[Union[EducationItem, dict]]] = None
+    skills: Optional[List[Union[SkillItem, dict]]] = None
+    experiences: Optional[List[Union[ExperienceItem, dict]]] = None
+    projects: Optional[List[Union[ProjectItem, dict]]] = None
+    certifications: Optional[List[Union[CertificationItem, dict]]] = None
+    languages: Optional[List[Union[LanguageItem, dict]]] = None
 
 
 class CandidateProfileResponse(BaseModel):

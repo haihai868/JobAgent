@@ -65,6 +65,7 @@ def chat_with_agent(
     # Fast deterministic slash commands or mock response if LLM API is not configured / in test
     use_mock_llm = os.getenv("TESTING") == "1" or not os.getenv("GEMINI_API_KEY")
 
+    # mock LLM
     if query.startswith("/") or use_mock_llm:
         # Slash Command /help
         if query_lower in {"/help", "/?"}:

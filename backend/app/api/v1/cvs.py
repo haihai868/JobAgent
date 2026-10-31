@@ -6,6 +6,7 @@ from app.core.database import get_db
 from app.api.deps import get_current_user
 from app.models.user import User
 from app.schemas.cv import CVResponse, CVUploadResponse
+from app.schemas.profile import CandidateProfileResponse
 from app.services.cv_service import CVService
 
 router = APIRouter(prefix="/cvs", tags=["CV Management"])
@@ -81,7 +82,7 @@ def delete_cv(
     }
 
 
-@router.post("/{cv_id}/extract-to-profile")
+@router.post("/{cv_id}/extract-to-profile", response_model=CandidateProfileResponse)
 def extract_cv_to_profile(
     cv_id: uuid.UUID,
     db: Session = Depends(get_db),

@@ -2,9 +2,27 @@ import React from 'react';
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
 import { Search, Sun, Moon, Sparkles, Bell, LogIn, UserPlus, LogOut } from 'lucide-react';
+import { NotificationDropdown } from '../notifications/NotificationDropdown';
 
 export const Header: React.FC = () => {
-  const { theme, toggleTheme, setIsAIDrawerOpen, isAIDrawerOpen, jobFilter, setJobFilter, searchJobs, setActiveTab, addToast, refreshProfile, refreshCVs, refreshSavedJobs } = useApp();
+  const {
+    theme,
+    toggleTheme,
+    setIsAIDrawerOpen,
+    isAIDrawerOpen,
+    jobFilter,
+    setJobFilter,
+    searchJobs,
+    setActiveTab,
+    addToast,
+    refreshProfile,
+    refreshCVs,
+    refreshSavedJobs,
+    unreadNotificationCount,
+    isNotificationOpen,
+    setIsNotificationOpen,
+    refreshNotifications,
+  } = useApp();
   const { user, isAuthenticated, openAuthModal, logout } = useAuth();
 
   const handleSearchSubmit = (e: React.FormEvent) => {
@@ -17,6 +35,19 @@ export const Header: React.FC = () => {
     await logout();
     await Promise.all([refreshProfile(), refreshCVs(), refreshSavedJobs()]);
     addToast('Đã đăng xuất tài khoản thành công.', 'info');
+  };
+
+  const handleBellClick = () => {
+    if (!isAuthenticated) {
+      addToast('Vui lòng đăng nhập để xem thông báo cá nhân.', 'info');
+      openAuthModal('login');
+      return;
+    }
+    const nextState = !isNotificationOpen;
+    setIsNotificationOpen(nextState);
+    if (nextState) {
+      refreshNotifications();
+    }
   };
 
   return (
@@ -51,12 +82,49 @@ export const Header: React.FC = () => {
           {theme === 'dark' ? <Sun size={18} color="#F59E0B" /> : <Moon size={18} color="#6366F1" />}
         </button>
 
-        {/* Notification bell */}
-        <button className="btn btn-secondary btn-icon-only" title="Thông báo hệ thống">
-          <Bell size={18} />
-        </button>
+        {/* Notification bell & Dropdown */}
+        <div style={{ position: 'relative' }}>
+          <button
+            className="btn btn-secondary btn-icon-only"
+            onClick={handleBellClick}
+            title={isAuthenticated ? 'Thông báo của bạn' : 'Đăng nhập để xem thông báo'}
+            style={{ position: 'relative' }}
+          >
+            <Bell size={18} />
+            {isAuthenticated && unreadNotificationCount > 0 && (
+              <span
+                style={{
+                  position: 'absolute',
+                  top: -4,
+                  right: -4,
+                  minWidth: 18,
+                  height: 18,
+                  borderRadius: 'var(--radius-full)',
+                  backgroundColor: 'var(--danger)',
+                  color: '#fff',
+                  fontSize: '0.68rem',
+                  fontWeight: 700,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: '0 4px',
+                  border: '2px solid var(--bg-surface)',
+                  boxShadow: '0 2px 6px rgba(239, 68, 68, 0.45)',
+                  animation: 'pulse 2s infinite',
+                }}
+              >
+                {unreadNotificationCount > 99 ? '99+' : unreadNotificationCount}
+              </span>
+            )}
+          </button>
+
+          {isNotificationOpen && (
+            <NotificationDropdown onClose={() => setIsNotificationOpen(false)} />
+          )}
+        </div>
 
         {/* User Auth Section */}
+
         {isAuthenticated && user ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginLeft: 8 }}>
             <div

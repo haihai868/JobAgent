@@ -1,4 +1,4 @@
-import { CV, CandidateProfile, Job, SavedJob, JobFilter, User, FitAnalysisData, SkillGapData, ComparisonData, CVDraftData } from '../types';
+import { CV, CandidateProfile, Job, SavedJob, JobFilter, User, FitAnalysisData, SkillGapData, ComparisonData, CVDraftData, NotificationItem, NotificationListResponse } from '../types';
 import { initialProfile, initialCVs, initialJobs, initialSavedJobs, initialUser } from './mockData';
 
 const API_BASE = (import.meta.env?.VITE_API_URL as string) || 'http://localhost:8000/api/v1';
@@ -9,7 +9,48 @@ const STORAGE_KEYS = {
   PROFILE: 'jobagent_profile',
   CVS: 'jobagent_cvs',
   SAVED_JOBS: 'jobagent_saved_jobs',
+  NOTIFICATIONS: 'jobagent_notifications',
 };
+
+const initialNotifications: NotificationItem[] = [
+  {
+    id: 'notif_welcome',
+    user_id: 'usr_me',
+    title: 'Chào mừng bạn đến với JobAgent!',
+    content: 'Hệ thống trợ lý nghề nghiệp thông minh đã sẵn sàng. Hãy bắt đầu bằng cách tải lên CV hoặc hoàn thiện hồ sơ ứng viên của bạn.',
+    type: 'SYSTEM',
+    is_read: false,
+    link: '/profile',
+    metadata: { source: 'onboarding' },
+    created_at: new Date(Date.now() - 3600 * 1000).toISOString(),
+    read_at: null,
+  },
+  {
+    id: 'notif_job_alert',
+    user_id: 'usr_me',
+    title: 'Gợi ý việc làm mới phù hợp',
+    content: "Phát hiện vị trí 'Junior Python/FastAPI Developer' tại SmartTech Vietnam phù hợp với hồ sơ kỹ năng của bạn.",
+    type: 'JOB_ALERT',
+    is_read: false,
+    link: '/jobs',
+    metadata: { target: 'job_recommendation' },
+    created_at: new Date(Date.now() - 7200 * 1000).toISOString(),
+    read_at: null,
+  },
+  {
+    id: 'notif_ai_ready',
+    user_id: 'usr_me',
+    title: 'Trợ lý AI đã sẵn sàng',
+    content: 'Bạn có thể sử dụng các lệnh nhanh như /match, /gap, /compare hoặc /cv để chuẩn bị phỏng vấn tốt nhất.',
+    type: 'MATCH_READY',
+    is_read: true,
+    link: '/assistant',
+    metadata: { feature: 'ai_assistant' },
+    created_at: new Date(Date.now() - 86400 * 1000).toISOString(),
+    read_at: new Date(Date.now() - 80000 * 1000).toISOString(),
+  },
+];
+
 
 // Local storage helpers
 function getStored<T>(key: string, defaultVal: T): T {
@@ -238,7 +279,7 @@ export const apiService = {
   },
 
   updateProfile: async (updated: Partial<CandidateProfile>): Promise<CandidateProfile> => {
-    const token = localStorage.getItem(STORAGE_KEYS.TOKEN);
+    const token = getToken();
     try {
       const res = await fetch(`${API_BASE}/candidate-profile`, {
         method: 'PUT',
@@ -249,24 +290,31 @@ export const apiService = {
         const data = await res.json();
         setStored(STORAGE_KEYS.PROFILE, data);
         return data;
+      } else {
+        const errJson = await res.json().catch(() => ({}));
+        console.error('Failed to update candidate profile:', res.status, errJson);
+        throw new Error(errJson.detail || `Lỗi cập nhật hồ sơ (HTTP ${res.status})`);
       }
-    } catch {
-      // Fallback
+    } catch (err: any) {
+      if (err.message && !err.message.includes('Failed to fetch')) {
+        throw err;
+      }
+      // Offline fallback
+      const current = getStored<CandidateProfile | null>(STORAGE_KEYS.PROFILE, null) || {
+        user_id: 'usr_me',
+        summary: '',
+        target_roles: [],
+        skills: [],
+        educations: [],
+        experiences: [],
+        projects: [],
+        certifications: [],
+        languages: [],
+      };
+      const merged = { ...current, ...updated, updated_at: new Date().toISOString() };
+      setStored(STORAGE_KEYS.PROFILE, merged);
+      return merged;
     }
-    const current = getStored<CandidateProfile | null>(STORAGE_KEYS.PROFILE, null) || {
-      user_id: 'usr_me',
-      summary: '',
-      target_roles: [],
-      skills: [],
-      educations: [],
-      experiences: [],
-      projects: [],
-      certifications: [],
-      languages: [],
-    };
-    const merged = { ...current, ...updated, updated_at: new Date().toISOString() };
-    setStored(STORAGE_KEYS.PROFILE, merged);
-    return merged;
   },
 
   // CV Management
@@ -282,8 +330,19 @@ export const apiService = {
       });
       if (res.ok) {
         const data = await res.json();
-        setStored(STORAGE_KEYS.CVS, data);
-        return data;
+        const mappedCVs: CV[] = (data || []).map((c: any) => ({
+          id: String(c.id),
+          user_id: String(c.user_id || ''),
+          file_name: c.file_name,
+          file_path: c.file_path || '',
+          file_type: (c.file_type || (c.file_name?.endsWith('.docx') ? 'docx' : 'pdf')) as 'pdf' | 'docx',
+          file_size: c.file_size || 0,
+          status: c.status || 'COMPLETED',
+          created_at: c.created_at || new Date().toISOString(),
+          updated_at: c.updated_at || new Date().toISOString(),
+        }));
+        setStored(STORAGE_KEYS.CVS, mappedCVs);
+        return mappedCVs;
       }
     } catch {
       // Fallback
@@ -306,29 +365,33 @@ export const apiService = {
 
       if (res.ok) {
         const data = await res.json();
-        const currentCVs = getStored<CV[]>(STORAGE_KEYS.CVS, initialCVs);
-        const newCV: CV = {
-          id: data.id || 'cv_' + Date.now(),
-          user_id: initialUser.id,
+        const refreshedCVs = await apiService.getCVs();
+        let profileUpdated = false;
+        if (syncToProfile) {
+          await apiService.getProfile();
+          profileUpdated = true;
+        }
+        const createdCV = refreshedCVs.find(c => c.id === String(data.id)) || {
+          id: String(data.id),
+          user_id: '',
           file_name: data.file_name || file.name,
           file_path: '/storage/cvs/' + file.name,
-          file_type: file.name.endsWith('.docx') ? 'docx' : 'pdf',
+          file_type: (file.name.endsWith('.docx') ? 'docx' : 'pdf') as 'pdf' | 'docx',
           file_size: file.size,
-          status: 'COMPLETED',
+          status: data.status || 'COMPLETED',
           created_at: data.created_at || new Date().toISOString(),
           updated_at: new Date().toISOString(),
         };
-        setStored(STORAGE_KEYS.CVS, [newCV, ...currentCVs]);
-        return { cv: newCV, profileUpdated: data.update_profile_requested };
+        return { cv: createdCV, profileUpdated };
       }
     } catch {
       // Fallback
     }
 
-    const currentCVs = getStored<CV[]>(STORAGE_KEYS.CVS, initialCVs);
+    const currentCVs = getStored<CV[]>(STORAGE_KEYS.CVS, []);
     const newCV: CV = {
       id: 'cv_' + Date.now(),
-      user_id: initialUser.id,
+      user_id: 'usr_me',
       file_name: file.name,
       file_path: '/storage/cvs/' + file.name,
       file_type: file.name.endsWith('.docx') ? 'docx' : 'pdf',
@@ -343,10 +406,13 @@ export const apiService = {
 
     let profileUpdated = false;
     if (syncToProfile) {
-      const currentProfile = getStored<CandidateProfile>(STORAGE_KEYS.PROFILE, initialProfile);
-      const enhancedSummary = `${currentProfile.summary} (Được đồng bộ mới nhất từ CV '${file.name}')`;
-      setStored(STORAGE_KEYS.PROFILE, { ...currentProfile, summary: enhancedSummary, updated_at: new Date().toISOString() });
-      profileUpdated = true;
+      const currentProfile = getStored<CandidateProfile | null>(STORAGE_KEYS.PROFILE, null);
+      if (currentProfile) {
+        const enhancedSummary = `${currentProfile.summary} (Được đồng bộ mới nhất từ CV '${file.name}')`;
+        const updatedProf = { ...currentProfile, summary: enhancedSummary, updated_at: new Date().toISOString() };
+        setStored(STORAGE_KEYS.PROFILE, updatedProf);
+        profileUpdated = true;
+      }
     }
 
     return { cv: newCV, profileUpdated };
@@ -354,30 +420,48 @@ export const apiService = {
 
   deleteCV: async (cvId: string): Promise<void> => {
     try {
-      await fetch(`${API_BASE}/cvs/${cvId}`, {
+      const res = await fetch(`${API_BASE}/cvs/${cvId}`, {
         method: 'DELETE',
         headers: getAuthHeaders(),
       });
+      if (res.ok) {
+        await apiService.getCVs();
+        return;
+      }
     } catch {
       // Fallback
     }
-    const currentCVs = getStored<CV[]>(STORAGE_KEYS.CVS, initialCVs);
+    const currentCVs = getStored<CV[]>(STORAGE_KEYS.CVS, []);
     const filtered = currentCVs.filter(c => c.id !== cvId);
     setStored(STORAGE_KEYS.CVS, filtered);
   },
 
   extractCVToProfile: async (cvId: string): Promise<CandidateProfile> => {
-    const currentCVs = getStored<CV[]>(STORAGE_KEYS.CVS, initialCVs);
-    const target = currentCVs.find(c => c.id === cvId);
-    const currentProfile = getStored<CandidateProfile>(STORAGE_KEYS.PROFILE, initialProfile);
-
-    const refreshedProfile: CandidateProfile = {
-      ...currentProfile,
-      summary: `Hồ sơ năng lực được cấu trúc hóa toàn diện từ file '${target?.file_name || 'CV'}'. Tối ưu cho các vị trí kỹ thuật và AI.`,
-      updated_at: new Date().toISOString(),
+    try {
+      const res = await fetch(`${API_BASE}/cvs/${cvId}/extract-to-profile`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setStored(STORAGE_KEYS.PROFILE, data);
+        return data;
+      }
+    } catch {
+      // Fallback
+    }
+    const p = await apiService.getProfile();
+    return p || {
+      user_id: 'usr_me',
+      summary: '',
+      target_roles: [],
+      skills: [],
+      educations: [],
+      experiences: [],
+      projects: [],
+      certifications: [],
+      languages: [],
     };
-    setStored(STORAGE_KEYS.PROFILE, refreshedProfile);
-    return refreshedProfile;
   },
 
   // Jobs
@@ -388,9 +472,12 @@ export const apiService = {
         headers: getAuthHeaders(),
         body: JSON.stringify({
           query: filter.query,
+          target_role: filter.query,
           location: filter.location,
           workplace_type: filter.workplace_type,
+          remote: filter.workplace_type === 'REMOTE' ? true : undefined,
           job_type: filter.job_type,
+          employment_type: filter.job_type,
           experience_level: filter.experience_level,
           skills: filter.skills,
           min_salary: filter.min_salary,
@@ -402,21 +489,21 @@ export const apiService = {
         const data = await res.json();
         return {
           items: data.items.map((j: any) => ({
-            id: j.id,
+            id: String(j.id),
             title: j.title,
             company: j.company,
-            location: j.location,
-            job_type: j.job_type,
-            workplace_type: j.workplace_type,
-            experience_level: j.experience_level,
-            min_salary: j.min_salary,
-            max_salary: j.max_salary,
+            location: j.location || 'Toàn quốc',
+            job_type: j.employment_type === 'Part-time' ? 'PART_TIME' : j.employment_type === 'Internship' ? 'INTERNSHIP' : 'FULL_TIME',
+            workplace_type: j.is_remote ? 'REMOTE' : 'ONSITE',
+            experience_level: j.experience_level || 'MID',
+            min_salary: j.min_salary || 15000000,
+            max_salary: j.max_salary || 35000000,
             salary_currency: j.salary_currency || 'VND',
             required_skills: j.required_skills || [],
             preferred_skills: j.preferred_skills || [],
-            description: j.description || '',
+            description: j.description_snippet || j.description || '',
             is_active: j.is_active ?? true,
-            posted_at: j.posted_at,
+            posted_at: j.published_at || new Date().toISOString(),
             is_saved: j.is_saved ?? false,
           })),
           total: data.total_items || data.items.length,
@@ -480,8 +567,33 @@ export const apiService = {
       });
       if (res.ok) {
         const data = await res.json();
-        setStored(STORAGE_KEYS.SAVED_JOBS, data.items);
-        return data.items;
+        const mappedList: SavedJob[] = (data.items || []).map((item: any) => ({
+          id: String(item.saved_id),
+          user_id: '',
+          job_id: String(item.job?.id),
+          note: '',
+          created_at: item.saved_at,
+          job: {
+            id: String(item.job?.id),
+            title: item.job?.title || 'Công việc',
+            company: item.job?.company || 'Doanh nghiệp',
+            location: item.job?.location || 'Toàn quốc',
+            job_type: item.job?.employment_type === 'Part-time' ? 'PART_TIME' : item.job?.employment_type === 'Internship' ? 'INTERNSHIP' : 'FULL_TIME',
+            workplace_type: item.job?.is_remote ? 'REMOTE' : 'ONSITE',
+            experience_level: 'MID',
+            min_salary: 15000000,
+            max_salary: 35000000,
+            salary_currency: 'VND',
+            required_skills: item.job?.required_skills || [],
+            preferred_skills: item.job?.preferred_skills || [],
+            description: item.job?.description_snippet || '',
+            is_active: true,
+            posted_at: item.job?.published_at || item.saved_at,
+            is_saved: true,
+          },
+        }));
+        setStored(STORAGE_KEYS.SAVED_JOBS, mappedList);
+        return mappedList;
       }
     } catch {
       // Fallback
@@ -496,17 +608,17 @@ export const apiService = {
         headers: getAuthHeaders(),
       });
       if (res.ok) {
-        const data = await res.json();
-        const current = getStored<SavedJob[]>(STORAGE_KEYS.SAVED_JOBS, initialSavedJobs);
-        const updated = [data.saved_job, ...current.filter(s => s.job_id !== jobId)];
-        setStored(STORAGE_KEYS.SAVED_JOBS, updated);
-        return data.saved_job;
+        const refreshedList = await apiService.getSavedJobs();
+        const found = refreshedList.find(s => s.job_id === jobId);
+        if (found) {
+          return found;
+        }
       }
     } catch {
       // Fallback
     }
 
-    const current = getStored<SavedJob[]>(STORAGE_KEYS.SAVED_JOBS, initialSavedJobs);
+    const current = getStored<SavedJob[]>(STORAGE_KEYS.SAVED_JOBS, []);
     const job = initialJobs.find(j => j.id === jobId) || initialJobs[0];
 
     const existing = current.find(s => s.job_id === jobId);
@@ -516,7 +628,7 @@ export const apiService = {
 
     const newSaved: SavedJob = {
       id: 'saved_' + Date.now(),
-      user_id: initialUser.id,
+      user_id: 'usr_me',
       job_id: jobId,
       note,
       created_at: new Date().toISOString(),
@@ -530,20 +642,24 @@ export const apiService = {
 
   unsaveJob: async (jobId: string): Promise<void> => {
     try {
-      await fetch(`${API_BASE}/saved-jobs/${jobId}`, {
+      const res = await fetch(`${API_BASE}/saved-jobs/${jobId}`, {
         method: 'DELETE',
         headers: getAuthHeaders(),
       });
+      if (res.ok) {
+        await apiService.getSavedJobs();
+        return;
+      }
     } catch {
       // Fallback
     }
-    const current = getStored<SavedJob[]>(STORAGE_KEYS.SAVED_JOBS, initialSavedJobs);
+    const current = getStored<SavedJob[]>(STORAGE_KEYS.SAVED_JOBS, []);
     const updated = current.filter(s => s.job_id !== jobId);
     setStored(STORAGE_KEYS.SAVED_JOBS, updated);
   },
 
   updateSavedJobNote: async (savedJobId: string, note: string): Promise<void> => {
-    const current = getStored<SavedJob[]>(STORAGE_KEYS.SAVED_JOBS, initialSavedJobs);
+    const current = getStored<SavedJob[]>(STORAGE_KEYS.SAVED_JOBS, []);
     const updated = current.map(s => (s.id === savedJobId ? { ...s, note } : s));
     setStored(STORAGE_KEYS.SAVED_JOBS, updated);
   },
@@ -749,4 +865,151 @@ Kỹ sư phần mềm Backend với hơn 3 năm kinh nghiệm chuyên sâu về 
 `,
     };
   },
+
+  // Notifications API (TASK-38.5, TASK-38.6)
+  getNotifications: async (
+    page: number = 1,
+    pageSize: number = 20,
+    unreadOnly: boolean = false
+  ): Promise<NotificationListResponse> => {
+    const token = getToken();
+    if (!token) {
+      return {
+        items: [],
+        total_items: 0,
+        unread_count: 0,
+        page: 1,
+        page_size: pageSize,
+        total_pages: 1,
+      };
+    }
+
+    try {
+      const url = `${API_BASE}/notifications?page=${page}&page_size=${pageSize}&unread_only=${unreadOnly}`;
+      const res = await fetch(url, { headers: getAuthHeaders() });
+      if (res.ok) {
+        const data = await res.json();
+        const response: NotificationListResponse = {
+          items: (data.items || []).map((item: any) => ({
+            id: String(item.id),
+            user_id: String(item.user_id),
+            title: item.title,
+            content: item.content,
+            type: item.type || 'SYSTEM',
+            is_read: Boolean(item.is_read),
+            link: item.link || null,
+            metadata: item.metadata || {},
+            created_at: item.created_at,
+            read_at: item.read_at || null,
+          })),
+          total_items: data.total_items ?? 0,
+          unread_count: data.unread_count ?? 0,
+          page: data.page ?? 1,
+          page_size: data.page_size ?? pageSize,
+          total_pages: data.total_pages ?? 1,
+        };
+        setStored(STORAGE_KEYS.NOTIFICATIONS, response.items);
+        return response;
+      }
+    } catch (err) {
+      console.warn('Failed to fetch notifications from backend, fallback to local', err);
+    }
+
+    const cached = getStored<NotificationItem[]>(STORAGE_KEYS.NOTIFICATIONS, initialNotifications);
+    const filtered = unreadOnly ? cached.filter(n => !n.is_read) : cached;
+    const unreadCount = cached.filter(n => !n.is_read).length;
+    return {
+      items: filtered,
+      total_items: filtered.length,
+      unread_count: unreadCount,
+      page: 1,
+      page_size: pageSize,
+      total_pages: 1,
+    };
+  },
+
+  getUnreadNotificationCount: async (): Promise<number> => {
+    const token = getToken();
+    if (!token) return 0;
+
+    try {
+      const res = await fetch(`${API_BASE}/notifications/unread-count`, {
+        headers: getAuthHeaders(),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        return Number(data.unread_count ?? 0);
+      }
+    } catch {
+      // ignore
+    }
+
+    const cached = getStored<NotificationItem[]>(STORAGE_KEYS.NOTIFICATIONS, initialNotifications);
+    return cached.filter(n => !n.is_read).length;
+  },
+
+  markNotificationAsRead: async (notificationId: string): Promise<void> => {
+    const token = getToken();
+    if (token) {
+      try {
+        const res = await fetch(`${API_BASE}/notifications/${notificationId}/read`, {
+          method: 'PATCH',
+          headers: getAuthHeaders(),
+        });
+        if (res.ok) return;
+      } catch {
+        // ignore
+      }
+    }
+
+    const cached = getStored<NotificationItem[]>(STORAGE_KEYS.NOTIFICATIONS, initialNotifications);
+    const updated = cached.map(n =>
+      n.id === notificationId ? { ...n, is_read: true, read_at: new Date().toISOString() } : n
+    );
+    setStored(STORAGE_KEYS.NOTIFICATIONS, updated);
+  },
+
+  markAllNotificationsAsRead: async (): Promise<number> => {
+    const token = getToken();
+    if (token) {
+      try {
+        const res = await fetch(`${API_BASE}/notifications/read-all`, {
+          method: 'PATCH',
+          headers: getAuthHeaders(),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          return data.updated_count ?? 0;
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    const cached = getStored<NotificationItem[]>(STORAGE_KEYS.NOTIFICATIONS, initialNotifications);
+    const unreadCount = cached.filter(n => !n.is_read).length;
+    const updated = cached.map(n => ({ ...n, is_read: true, read_at: new Date().toISOString() }));
+    setStored(STORAGE_KEYS.NOTIFICATIONS, updated);
+    return unreadCount;
+  },
+
+  deleteNotification: async (notificationId: string): Promise<void> => {
+    const token = getToken();
+    if (token) {
+      try {
+        const res = await fetch(`${API_BASE}/notifications/${notificationId}`, {
+          method: 'DELETE',
+          headers: getAuthHeaders(),
+        });
+        if (res.ok) return;
+      } catch {
+        // ignore
+      }
+    }
+
+    const cached = getStored<NotificationItem[]>(STORAGE_KEYS.NOTIFICATIONS, initialNotifications);
+    const updated = cached.filter(n => n.id !== notificationId);
+    setStored(STORAGE_KEYS.NOTIFICATIONS, updated);
+  },
 };
+

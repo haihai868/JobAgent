@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { CV, CandidateProfile, Job, SavedJob, JobFilter } from '../types';
+import { CV, CandidateProfile, Job, SavedJob, JobFilter, NotificationItem } from '../types';
 import { apiService } from '../services/api';
+import { useAuth } from './AuthContext';
 
 export type NavTab = 'dashboard' | 'cvs' | 'profile' | 'jobs' | 'saved_jobs' | 'assistant';
 
@@ -38,6 +39,16 @@ interface AppContextType {
   toggleSaveJob: (jobId: string) => Promise<boolean>;
   updateJobNote: (savedJobId: string, note: string) => Promise<void>;
 
+  notifications: NotificationItem[];
+  unreadNotificationCount: number;
+  isNotificationOpen: boolean;
+  setIsNotificationOpen: (open: boolean) => void;
+  refreshNotifications: (unreadOnly?: boolean) => Promise<void>;
+  refreshUnreadNotificationCount: () => Promise<void>;
+  markNotificationRead: (id: string) => Promise<void>;
+  markAllNotificationsRead: () => Promise<void>;
+  deleteNotification: (id: string) => Promise<void>;
+
   isAIDrawerOpen: boolean;
   setIsAIDrawerOpen: (open: boolean) => void;
   openAIDrawerWithPrompt: (prompt: string) => void;
@@ -49,9 +60,11 @@ interface AppContextType {
   removeToast: (id: string) => void;
 }
 
+
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { isAuthenticated } = useAuth();
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
 
@@ -60,6 +73,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [jobs, setJobs] = useState<Job[]>([]);
   const [totalJobs, setTotalJobs] = useState<number>(0);
   const [savedJobs, setSavedJobs] = useState<SavedJob[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [unreadNotificationCount, setUnreadNotificationCount] = useState<number>(0);
+  const [isNotificationOpen, setIsNotificationOpen] = useState<boolean>(false);
   
   const [jobFilter, setJobFilter] = useState<JobFilter>({
     query: '',
@@ -95,13 +111,97 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setToasts(prev => prev.filter(t => t.id !== id));
   };
 
-  // Initial load
+  // Sync state with authentication status
   useEffect(() => {
-    refreshProfile();
-    refreshCVs();
-    refreshSavedJobs();
+    if (isAuthenticated) {
+      refreshProfile();
+      refreshCVs();
+      refreshSavedJobs();
+      refreshNotifications();
+      refreshUnreadNotificationCount();
+    } else {
+      setProfile(null);
+      setCvs([]);
+      setSavedJobs([]);
+      setNotifications([]);
+      setUnreadNotificationCount(0);
+      setIsNotificationOpen(false);
+    }
     searchJobs();
-  }, []);
+  }, [isAuthenticated]);
+
+  // Periodic polling for unread notifications count
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const interval = setInterval(() => {
+      refreshUnreadNotificationCount();
+    }, 45000);
+    return () => clearInterval(interval);
+  }, [isAuthenticated]);
+
+  const refreshNotifications = async (unreadOnly: boolean = false) => {
+    if (!isAuthenticated) return;
+    try {
+      const res = await apiService.getNotifications(1, 30, unreadOnly);
+      setNotifications(res.items);
+      setUnreadNotificationCount(res.unread_count);
+    } catch (err) {
+      console.warn('Failed to refresh notifications', err);
+    }
+  };
+
+  const refreshUnreadNotificationCount = async () => {
+    if (!isAuthenticated) {
+      setUnreadNotificationCount(0);
+      return;
+    }
+    try {
+      const count = await apiService.getUnreadNotificationCount();
+      setUnreadNotificationCount(count);
+    } catch {
+      // ignore
+    }
+  };
+
+  const markNotificationRead = async (id: string) => {
+    try {
+      await apiService.markNotificationAsRead(id);
+      setNotifications(prev =>
+        prev.map(n => (n.id === id ? { ...n, is_read: true, read_at: new Date().toISOString() } : n))
+      );
+      setUnreadNotificationCount(prev => Math.max(0, prev - 1));
+    } catch (err) {
+      console.error('Failed to mark notification read', err);
+    }
+  };
+
+  const markAllNotificationsRead = async () => {
+    try {
+      await apiService.markAllNotificationsAsRead();
+      setNotifications(prev =>
+        prev.map(n => ({ ...n, is_read: true, read_at: new Date().toISOString() }))
+      );
+      setUnreadNotificationCount(0);
+      addToast('Đã đánh dấu tất cả thông báo là đã đọc.', 'info');
+    } catch (err) {
+      console.error('Failed to mark all notifications read', err);
+    }
+  };
+
+  const deleteNotification = async (id: string) => {
+    try {
+      const target = notifications.find(n => n.id === id);
+      await apiService.deleteNotification(id);
+      setNotifications(prev => prev.filter(n => n.id !== id));
+      if (target && !target.is_read) {
+        setUnreadNotificationCount(prev => Math.max(0, prev - 1));
+      }
+      addToast('Đã xóa thông báo.', 'info');
+    } catch (err) {
+      console.error('Failed to delete notification', err);
+    }
+  };
+
 
   const refreshProfile = async () => {
     const p = await apiService.getProfile();
@@ -220,6 +320,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         refreshSavedJobs,
         toggleSaveJob,
         updateJobNote,
+        notifications,
+        unreadNotificationCount,
+        isNotificationOpen,
+        setIsNotificationOpen,
+        refreshNotifications,
+        refreshUnreadNotificationCount,
+        markNotificationRead,
+        markAllNotificationsRead,
+        deleteNotification,
         isAIDrawerOpen,
         setIsAIDrawerOpen,
         openAIDrawerWithPrompt,

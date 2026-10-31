@@ -23,3 +23,5 @@ class User(Base):
     profile = relationship("CandidateProfile", back_populates="user", uselist=False, cascade="all, delete-orphan")
     # User can save multiple jobs (1 - N)
     saved_jobs = relationship("SavedJob", back_populates="user", cascade="all, delete-orphan")
+    # User can receive multiple notifications (1 - N / N - 1 with User)
+    notifications = relationship("Notification", back_populates="user", cascade="all, delete-orphan")

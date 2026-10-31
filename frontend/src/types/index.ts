@@ -207,3 +207,26 @@ export interface ChatMessage {
   cv_draft?: CVDraftData;
   referenced_job_ids?: string[];
 }
+
+export interface NotificationItem {
+  id: string;
+  user_id: string;
+  title: string;
+  content: string;
+  type: 'SYSTEM' | 'JOB_ALERT' | 'CV_PARSED' | 'MATCH_READY' | string;
+  is_read: boolean;
+  link?: string | null;
+  metadata?: Record<string, any>;
+  created_at: string;
+  read_at?: string | null;
+}
+
+export interface NotificationListResponse {
+  items: NotificationItem[];
+  total_items: number;
+  unread_count: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
+

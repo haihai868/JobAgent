@@ -101,7 +101,7 @@ class JobService:
         cls._seed_initial_jobs_if_empty(db)
 
         # 1. If user opted to use profile, autofill search criteria from Profile when omitted
-        target_role = request.target_role
+        target_role = request.target_role or request.query
         skills_filter = list(request.skills or [])
 
         if request.use_candidate_profile:
@@ -305,6 +305,20 @@ class JobService:
         db.add(saved)
         db.commit()
         db.refresh(saved)
+
+        try:
+            from app.services.notification_service import NotificationService
+            NotificationService.create_notification(
+                db=db,
+                user_id=user_id,
+                title="Đã lưu việc làm mới",
+                content=f"Bạn đã lưu công việc '{job.title}' tại {job.company} vào danh sách theo dõi.",
+                type="JOB_ALERT",
+                link="/saved",
+                metadata={"job_id": str(job.id)},
+            )
+        except Exception:
+            pass
 
         return SaveJobActionResponse(
             id=saved.id,

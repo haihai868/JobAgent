@@ -4,5 +4,6 @@ from app.models.cv import CV
 from app.models.profile import CandidateProfile
 from app.models.job import Job
 from app.models.saved_job import SavedJob
+from app.models.notification import Notification
 
-__all__ = ["Base", "User", "CV", "CandidateProfile", "Job", "SavedJob"]
+__all__ = ["Base", "User", "CV", "CandidateProfile", "Job", "SavedJob", "Notification"]

@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class JobSearchRequest(BaseModel):
+    query: Optional[str] = Field(None, description="Job title or search keyword alias")
     target_role: Optional[str] = Field(None, description="Job title or search keyword")
     location: Optional[str] = Field(None, description="Work location")
     experience_level: Optional[str] = Field(None, description="Experience level (intern, junior, etc.)")

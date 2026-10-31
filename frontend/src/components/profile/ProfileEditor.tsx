@@ -105,33 +105,57 @@ export const ProfileEditor: React.FC = () => {
   }, [profile]);
 
   // Target roles handlers
-  const handleAddRole = (e: React.FormEvent) => {
+  const handleAddRole = async (e: React.FormEvent) => {
     e.preventDefault();
     if (newRole.trim() && !targetRoles.includes(newRole.trim())) {
-      setTargetRoles([...targetRoles, newRole.trim()]);
+      const updated = [...targetRoles, newRole.trim()];
+      setTargetRoles(updated);
       setNewRole('');
+      try {
+        await updateProfile({ target_roles: updated });
+      } catch (err: any) {
+        addToast(err.message || 'Lỗi khi cập nhật vị trí mục tiêu', 'error');
+      }
     }
   };
 
-  const handleRemoveRole = (role: string) => {
-    setTargetRoles(targetRoles.filter(r => r !== role));
+  const handleRemoveRole = async (role: string) => {
+    const updated = targetRoles.filter(r => r !== role);
+    setTargetRoles(updated);
+    try {
+      await updateProfile({ target_roles: updated });
+    } catch (err: any) {
+      addToast(err.message || 'Lỗi khi xóa vị trí mục tiêu', 'error');
+    }
   };
 
   // Skills handlers
-  const handleAddSkill = (e: React.FormEvent) => {
+  const handleAddSkill = async (e: React.FormEvent) => {
     e.preventDefault();
     if (newSkillName.trim()) {
-      setSkills([...skills, { name: newSkillName.trim(), level: newSkillLevel, years: 1 }]);
+      const updated = [...skills, { name: newSkillName.trim(), level: newSkillLevel, years: 1 }];
+      setSkills(updated);
       setNewSkillName('');
+      try {
+        await updateProfile({ skills: updated });
+      } catch (err: any) {
+        addToast(err.message || 'Lỗi khi thêm kỹ năng', 'error');
+      }
     }
   };
 
-  const handleRemoveSkill = (name: string) => {
-    setSkills(skills.filter(s => s.name !== name));
+  const handleRemoveSkill = async (name: string) => {
+    const updated = skills.filter(s => s.name !== name);
+    setSkills(updated);
+    try {
+      await updateProfile({ skills: updated });
+    } catch (err: any) {
+      addToast(err.message || 'Lỗi khi xóa kỹ năng', 'error');
+    }
   };
 
   // Experiences handlers
-  const handleAddExperienceSubmit = (e: React.FormEvent) => {
+  const handleAddExperienceSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newExpCompany.trim() || !newExpPosition.trim()) {
       addToast('Vui lòng nhập tên công ty và vị trí công việc.', 'error');
@@ -146,14 +170,21 @@ export const ProfileEditor: React.FC = () => {
       description: newExpDescription.trim(),
     };
 
-    setExperiences([item, ...experiences]);
+    const updated = [item, ...experiences];
+    setExperiences(updated);
     setNewExpCompany('');
     setNewExpPosition('');
     setNewExpStartDate('');
     setNewExpEndDate('');
     setNewExpDescription('');
     setIsAddingExp(false);
-    addToast('Đã thêm kinh nghiệm làm việc mới!', 'success');
+
+    try {
+      await updateProfile({ experiences: updated });
+      addToast('Đã thêm và lưu kinh nghiệm làm việc vào CSDL!', 'success');
+    } catch (err: any) {
+      addToast(err.message || 'Lỗi khi lưu kinh nghiệm làm việc.', 'error');
+    }
   };
 
   const handleStartEditExp = (index: number) => {
@@ -166,7 +197,7 @@ export const ProfileEditor: React.FC = () => {
     setEditExpDescription(exp.description || '');
   };
 
-  const handleSaveEditExp = (index: number) => {
+  const handleSaveEditExp = async (index: number) => {
     if (!editExpCompany.trim() || !editExpPosition.trim()) {
       addToast('Tên công ty và vị trí không được để trống.', 'error');
       return;
@@ -183,19 +214,31 @@ export const ProfileEditor: React.FC = () => {
     };
     setExperiences(updated);
     setEditingExpIndex(null);
-    addToast('Đã cập nhật kinh nghiệm làm việc!', 'success');
+
+    try {
+      await updateProfile({ experiences: updated });
+      addToast('Đã cập nhật và lưu kinh nghiệm làm việc vào CSDL!', 'success');
+    } catch (err: any) {
+      addToast(err.message || 'Lỗi khi lưu cập nhật kinh nghiệm.', 'error');
+    }
   };
 
-  const handleDeleteExp = (index: number) => {
+  const handleDeleteExp = async (index: number) => {
     if (window.confirm('Bạn có chắc chắn muốn xóa kinh nghiệm làm việc này?')) {
-      setExperiences(experiences.filter((_, i) => i !== index));
+      const updated = experiences.filter((_, i) => i !== index);
+      setExperiences(updated);
       if (editingExpIndex === index) setEditingExpIndex(null);
-      addToast('Đã xóa kinh nghiệm làm việc.', 'info');
+      try {
+        await updateProfile({ experiences: updated });
+        addToast('Đã xóa kinh nghiệm làm việc khỏi CSDL.', 'info');
+      } catch (err: any) {
+        addToast(err.message || 'Lỗi khi xóa kinh nghiệm.', 'error');
+      }
     }
   };
 
   // Educations handlers
-  const handleAddEducationSubmit = (e: React.FormEvent) => {
+  const handleAddEducationSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newEduSchool.trim()) {
       addToast('Vui lòng nhập tên trường / cơ sở đào tạo.', 'error');
@@ -211,7 +254,8 @@ export const ProfileEditor: React.FC = () => {
       gpa: newEduGpa ? parseFloat(newEduGpa) : undefined,
     };
 
-    setEducations([item, ...educations]);
+    const updated = [item, ...educations];
+    setEducations(updated);
     setNewEduSchool('');
     setNewEduDegree('');
     setNewEduFieldOfStudy('');
@@ -219,7 +263,13 @@ export const ProfileEditor: React.FC = () => {
     setNewEduEndYear('');
     setNewEduGpa('');
     setIsAddingEdu(false);
-    addToast('Đã thêm thông tin học vấn mới!', 'success');
+
+    try {
+      await updateProfile({ educations: updated });
+      addToast('Đã thêm và lưu thông tin học vấn vào CSDL!', 'success');
+    } catch (err: any) {
+      addToast(err.message || 'Lỗi khi lưu học vấn.', 'error');
+    }
   };
 
   const handleStartEditEdu = (index: number) => {
@@ -233,7 +283,7 @@ export const ProfileEditor: React.FC = () => {
     setEditEduGpa(edu.gpa !== undefined ? String(edu.gpa) : '');
   };
 
-  const handleSaveEditEdu = (index: number) => {
+  const handleSaveEditEdu = async (index: number) => {
     if (!editEduSchool.trim()) {
       addToast('Tên trường không được để trống.', 'error');
       return;
@@ -251,14 +301,26 @@ export const ProfileEditor: React.FC = () => {
     };
     setEducations(updated);
     setEditingEduIndex(null);
-    addToast('Đã cập nhật thông tin học vấn!', 'success');
+
+    try {
+      await updateProfile({ educations: updated });
+      addToast('Đã cập nhật và lưu thông tin học vấn vào CSDL!', 'success');
+    } catch (err: any) {
+      addToast(err.message || 'Lỗi khi lưu cập nhật học vấn.', 'error');
+    }
   };
 
-  const handleDeleteEdu = (index: number) => {
+  const handleDeleteEdu = async (index: number) => {
     if (window.confirm('Bạn có chắc chắn muốn xóa thông tin học vấn này?')) {
-      setEducations(educations.filter((_, i) => i !== index));
+      const updated = educations.filter((_, i) => i !== index);
+      setEducations(updated);
       if (editingEduIndex === index) setEditingEduIndex(null);
-      addToast('Đã xóa học vấn.', 'info');
+      try {
+        await updateProfile({ educations: updated });
+        addToast('Đã xóa học vấn khỏi CSDL.', 'info');
+      } catch (err: any) {
+        addToast(err.message || 'Lỗi khi xóa học vấn.', 'error');
+      }
     }
   };
 
