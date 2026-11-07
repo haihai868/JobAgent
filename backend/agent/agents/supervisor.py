@@ -19,6 +19,16 @@ from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
 from langgraph.types import Command
 
 from agent.state import AgentState
+from agent.memory import (
+    build_memory_context_messages,
+    partition_messages_for_window,
+    summarize_conversation_turns,
+    filter_dialogue_messages,
+    extract_and_save_user_preferences,
+    build_long_term_memory_block,
+    clear_user_long_term_memory,
+    DEFAULT_WINDOW_SIZE,
+)
 from app.integrations.llm import model
 
 SUPERVISOR_PROMPT = """\
@@ -111,11 +121,38 @@ def supervisor(state: AgentState) -> Command:
             )
 
         if command_name in {"/clear", "/reset"}:
+            user_id = state.get("user_id")
+            if args.lower() == "all" and user_id:
+                clear_user_long_term_memory(str(user_id))
+                msg_text = "✅ Đã làm mới hoàn toàn cả bộ nhớ phiên (Short-term) và bộ nhớ dài hạn (Long-term)."
+                prefs_update = {}
+            else:
+                msg_text = "✅ Đã làm mới ngữ cảnh hội thoại và bộ lọc tìm kiếm (Bộ nhớ dài hạn vẫn được bảo toàn)."
+                prefs_update = state.get("user_preferences")
             return Command(
                 goto="responder",
                 update={
-                    "messages": [AIMessage(content="✅ Đã làm mới ngữ cảnh hội thoại và bộ lọc tìm kiếm.", name="responder")],
+                    "messages": [AIMessage(content=msg_text, name="responder")],
                     "search_ctx": {"criteria": {}, "result_job_ids": [], "source": "user"},
+                    "session_summary": None,
+                    "user_preferences": prefs_update,
+                    "next": "FINISH",
+                    "hops": hops + 1,
+                }
+            )
+
+        if command_name == "/memory":
+            user_id = state.get("user_id")
+            ltm_block = build_long_term_memory_block(str(user_id)) if user_id else ""
+            mem_msg = (
+                f"### 🧠 Bộ nhớ Dài hạn (Long-Term Memory)\n{ltm_block}"
+                if ltm_block
+                else "🧠 Hiện chưa có sở thích dài hạn nào được ghi nhận. Hãy trò chuyện về vị trí, kỹ năng, mức lương hoặc địa điểm bạn mong muốn!"
+            )
+            return Command(
+                goto="responder",
+                update={
+                    "messages": [AIMessage(content=mem_msg, name="responder")],
                     "next": "FINISH",
                     "hops": hops + 1,
                 }
@@ -207,8 +244,29 @@ def supervisor(state: AgentState) -> Command:
             }
         )
 
-    # Format call messages ensuring Gemini's requirement that prompts end with a user turn
-    call_messages = [SystemMessage(content=SUPERVISOR_PROMPT)] + list(messages)
+    # Long-term memory (Tầng 3): extract and persist implicit user preferences across threads
+    user_id = state.get("user_id")
+    user_preferences = state.get("user_preferences")
+    if user_id and last_human_msg and isinstance(last_human_msg.content, str):
+        user_preferences = extract_and_save_user_preferences(str(user_id), last_human_msg.content)
+
+    # Short-term session memory (Tầng 2): incremental summarization if dialogue exceeds window size
+    session_summary = state.get("session_summary")
+    clean_dialogue = filter_dialogue_messages(messages)
+    if len(clean_dialogue) > DEFAULT_WINDOW_SIZE:
+        old_msgs, _ = partition_messages_for_window(clean_dialogue, window_size=DEFAULT_WINDOW_SIZE)
+        if old_msgs:
+            session_summary = summarize_conversation_turns(old_msgs, existing_summary=session_summary)
+
+    # Format call messages using multi-tier memory (Long-term + Short-term summary + Sliding window)
+    call_messages = build_memory_context_messages(
+        system_prompt=SUPERVISOR_PROMPT,
+        messages=messages,
+        session_summary=session_summary,
+        window_size=DEFAULT_WINDOW_SIZE,
+        include_worker_results_in_current_turn=True,
+        user_id=str(user_id) if user_id else None,
+    )
     if call_messages and isinstance(call_messages[-1], AIMessage):
         call_messages.append(HumanMessage(content="Evaluate the state and select the next agent or FINISH."))
 
@@ -220,6 +278,8 @@ def supervisor(state: AgentState) -> Command:
         update={
             "next": decision.next,
             "missing_fields": decision.missing_fields,
+            "session_summary": session_summary,
+            "user_preferences": user_preferences,
             "hops": hops + 1,
         },
     )

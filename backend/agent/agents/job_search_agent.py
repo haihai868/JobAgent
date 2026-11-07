@@ -7,6 +7,7 @@ from langgraph.types import Command
 from agent.state import AgentState, SearchContext
 from agent.tools.search_job import search_jobs_in_db
 from agent.tools.db_tools import get_job_by_id
+from agent.memory import build_memory_context_messages, record_episodic_event, DEFAULT_WINDOW_SIZE
 from langchain_core.runnables import RunnableConfig
 from app.integrations.llm import model
 
@@ -116,10 +117,15 @@ def job_search_node(state: AgentState, config: RunnableConfig) -> Command:
         if search_ctx:
             context_parts.append(f"Active search context from previous turn:\n{json.dumps(search_ctx, default=str)}")
 
-        invocation_messages = list(state["messages"])
-        if context_parts:
-            sys_info = SystemMessage(content="\n\n".join(context_parts))
-            invocation_messages = [sys_info] + invocation_messages
+        system_text = "\n\n".join(context_parts) if context_parts else "You are a specialized Job Search Assistant."
+        invocation_messages = build_memory_context_messages(
+            system_prompt=system_text,
+            messages=state["messages"],
+            session_summary=state.get("session_summary"),
+            window_size=DEFAULT_WINDOW_SIZE,
+            include_worker_results_in_current_turn=False,
+            user_id=str(user_id) if user_id else None,
+        )
 
         result = job_search_agent.invoke({"messages": invocation_messages}, config)
         result_messages = result.get("messages", [])
@@ -129,6 +135,14 @@ def job_search_node(state: AgentState, config: RunnableConfig) -> Command:
         new_search_ctx = extract_search_ctx(result_messages)
         if new_search_ctx is not None:
             search_ctx = new_search_ctx
+            if user_id and search_ctx.get("criteria"):
+                crit_str = ", ".join(f"{k}={v}" for k, v in search_ctx["criteria"].items() if v)
+                record_episodic_event(
+                    str(user_id),
+                    "JOB_SEARCH",
+                    f"Tìm kiếm việc làm ({crit_str})",
+                    metadata=search_ctx.get("criteria"),
+                )
         else:
             # Check if user requested to reset/clear previous search filters
             last_human_text = ""

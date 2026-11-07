@@ -50,6 +50,7 @@ from agent.tools.db_tools import (
     update_user_profile_by_id,
 )
 from app.integrations.llm import model
+from agent.memory import build_memory_context_messages, DEFAULT_WINDOW_SIZE
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -197,8 +198,16 @@ def write_db_agent(state: AgentState, config: RunnableConfig) -> Command:  # noq
             job_ids = search_ctx["result_job_ids"]
             context_parts.append(f"Recent search result job IDs in order (1-indexed): {job_ids}")
 
-        system = SystemMessage(content="\n\n".join(context_parts))
-        llm_response = write_llm.invoke([system, *messages])
+        system_text = "\n\n".join(context_parts)
+        call_messages = build_memory_context_messages(
+            system_prompt=system_text,
+            messages=messages,
+            session_summary=state.get("session_summary"),
+            window_size=DEFAULT_WINDOW_SIZE,
+            include_worker_results_in_current_turn=False,
+            user_id=str(user_id) if user_id else None,
+        )
+        llm_response = write_llm.invoke(call_messages)
 
         # If the LLM did NOT call any tool -> just return its text answer
         if not llm_response.tool_calls:

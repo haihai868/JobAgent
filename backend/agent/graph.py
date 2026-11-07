@@ -28,6 +28,7 @@ from .agents.write_db_agent import write_db_agent
 from .agents.clarify_agent import clarify_node
 from .agents.responder import responder
 from .state import AgentState
+from .memory import long_term_store
 
 
 builder = StateGraph(AgentState)
@@ -46,8 +47,8 @@ builder.add_edge(START, "supervisor")
 # Final exit edge
 builder.add_edge("responder", END)
 
-# Checkpointer for conversation state persistence and HITL pause/resume
+# Checkpointer for short-term thread state & Store for cross-thread long-term memory
 conn = sqlite3.connect("chat_history.sqlite", check_same_thread=False)
 memory = SqliteSaver(conn)
 
-graph = builder.compile(checkpointer=memory)
+graph = builder.compile(checkpointer=memory, store=long_term_store)

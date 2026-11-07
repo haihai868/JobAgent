@@ -21,6 +21,17 @@ class PendingAction(TypedDict):
     args: dict[str, Any]
 
 
+class UserPreferences(TypedDict, total=False):
+    """Long-term user persona & preferences persisted across threads (Tầng 3)."""
+    target_roles: list[str]
+    preferred_locations: list[str]
+    workplace_type: Optional[str]
+    min_salary: Optional[int]
+    preferred_skills: list[str]
+    disliked_companies: list[str]
+    career_notes: list[str]
+
+
 class AgentState(MessagesState):
     """Global state for the Job Agent LangGraph."""
     user_query: Optional[str]
@@ -36,3 +47,11 @@ class AgentState(MessagesState):
     pending_action: Optional[PendingAction]
     # Set to True / False after the user responds to the HITL interrupt
     hitl_confirmed: Optional[bool]
+
+    # Short-term Session Memory (Tầng 2: Incremental conversation summary)
+    session_summary: Optional[str]
+
+    # Long-term Persistent Memory (Tầng 3: Cross-session preferences & facts)
+    user_preferences: Optional[UserPreferences]
+
+

@@ -19,6 +19,7 @@ from agent.tools.analysis_tools import (
 )
 from app.integrations.llm import model
 from agent.state import AgentState
+from agent.memory import build_memory_context_messages, DEFAULT_WINDOW_SIZE
 
 ANALYSIS_PROMPT = """\
 You are an AI Career and Job Fit Analyst.
@@ -87,10 +88,15 @@ def analysis_node(state: AgentState, config: RunnableConfig) -> Command:
         if result_job_ids:
             context_parts.append(f"Recent search result job IDs in order (1-indexed): {result_job_ids}")
 
-        invocation_messages = list(state["messages"])
-        if context_parts:
-            sys_info = SystemMessage(content="\n\n".join(context_parts))
-            invocation_messages = [sys_info] + invocation_messages
+        system_text = "\n\n".join(context_parts) if context_parts else "You are an AI Career and Job Fit Analyst."
+        invocation_messages = build_memory_context_messages(
+            system_prompt=system_text,
+            messages=state["messages"],
+            session_summary=state.get("session_summary"),
+            window_size=DEFAULT_WINDOW_SIZE,
+            include_worker_results_in_current_turn=False,
+            user_id=str(user_id) if user_id else None,
+        )
 
         result = analysis_agent.invoke({"messages": invocation_messages}, config)
         result_messages = result.get("messages", [])

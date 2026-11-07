@@ -4,6 +4,12 @@ from langgraph.types import Command
 
 from app.integrations.llm import model
 from agent.state import AgentState
+from agent.memory import (
+    filter_dialogue_messages,
+    partition_messages_for_window,
+    summarize_conversation_turns,
+    DEFAULT_WINDOW_SIZE,
+)
 
 import logging
 logger = logging.getLogger(__name__)
@@ -66,11 +72,16 @@ def responder(state: AgentState) -> dict:
     if not error and len(outputs) == 1 and outputs[0].name in PASSTHROUGH:
         return {"final_answer": str(outputs[0].content)}
 
+    session_summary = state.get("session_summary")
+
     if len(outputs) == 0:
         if not error and user_msg.content:
             try:
+                sys_prompt = RESPONDER_PROMPT
+                if session_summary and session_summary.strip():
+                    sys_prompt += f"\n\n[TÓM TẮT NGỮ CẢNH HỘI THOẠI TRƯỚC ĐÓ]:\n{session_summary.strip()}"
                 reply = responder_llm.invoke([
-                    SystemMessage(RESPONDER_PROMPT),
+                    SystemMessage(sys_prompt),
                     HumanMessage(content=user_msg.content),
                 ])
                 text = reply.content if isinstance(reply.content, str) else str(reply.content)
@@ -80,16 +91,20 @@ def responder(state: AgentState) -> dict:
             return {
                 "messages": [AIMessage(content=text, name="responder")],
                 "final_answer": text,
+                "session_summary": session_summary,
             }
         else:
             fallback_msg = "I am sorry, I did not understand your request. Could you please rephrase your question?"
             return {
                 "messages": [AIMessage(content=fallback_msg, name="responder")],
                 "final_answer": fallback_msg,
+                "session_summary": session_summary,
             }
 
     facts = "\n\n".join(f"[{m.name}]\n{m.content}" for m in outputs)
     system = ERROR_PROMPT if error else RESPONDER_PROMPT
+    if session_summary and session_summary.strip():
+        system += f"\n\n[TÓM TẮT NGỮ CẢNH HỘI THOẠI TRƯỚC ĐÓ]:\n{session_summary.strip()}"
 
     try:
         reply = responder_llm.invoke([
@@ -104,4 +119,5 @@ def responder(state: AgentState) -> dict:
     return {
         "messages": [AIMessage(content=text, name="responder")],
         "final_answer": text,
+        "session_summary": session_summary,
     }

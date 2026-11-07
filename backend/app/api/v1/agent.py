@@ -15,6 +15,11 @@ from app.services.analysis_service import AnalysisService
 from app.services.job_service import JobService
 from agent.graph import graph
 from agent.agents.supervisor import supervisor, HELP_MESSAGE
+from agent.memory import (
+    extract_and_save_user_preferences,
+    build_long_term_memory_block,
+    clear_user_long_term_memory,
+)
 
 router = APIRouter(prefix="/agent", tags=["Chatbot Agent"])
 
@@ -62,10 +67,14 @@ def chat_with_agent(
     query = request.query.strip()
     query_lower = query.lower()
 
+    # Automatically extract and persist implicit long-term preferences from user input
+    if not query.startswith("/"):
+        extract_and_save_user_preferences(str(user_id), query)
+
     # Fast deterministic slash commands or mock response if LLM API is not configured / in test
     use_mock_llm = os.getenv("TESTING") == "1" or not os.getenv("GEMINI_API_KEY")
 
-    # mock LLM
+    # mock LLM, fallback to mock when API key not configured or TESTING = 1 or llm is not ready
     if query.startswith("/") or use_mock_llm:
         # Slash Command /help
         if query_lower in {"/help", "/?"}:
@@ -73,7 +82,21 @@ def chat_with_agent(
 
         # Slash Command /clear
         if query_lower in {"/clear", "/reset"}:
-            return ChatResponse(final_answer="✅ Đã làm mới ngữ cảnh hội thoại và bộ lọc tìm kiếm.")
+            return ChatResponse(final_answer="✅ Đã làm mới ngữ cảnh hội thoại và bộ lọc tìm kiếm (Bộ nhớ dài hạn vẫn được bảo toàn).")
+
+        if query_lower in {"/clear all", "/reset all"}:
+            clear_user_long_term_memory(str(user_id))
+            return ChatResponse(final_answer="✅ Đã làm mới hoàn toàn cả bộ nhớ phiên (Short-term) và bộ nhớ dài hạn (Long-term).")
+
+        # Slash Command /memory
+        if query_lower == "/memory":
+            ltm_block = build_long_term_memory_block(str(user_id))
+            mem_msg = (
+                f"### 🧠 Bộ nhớ Dài hạn (Long-Term Memory)\n{ltm_block}"
+                if ltm_block
+                else "🧠 Hiện chưa có sở thích dài hạn nào được ghi nhận. Hãy trò chuyện về vị trí, kỹ năng, mức lương hoặc địa điểm bạn mong muốn!"
+            )
+            return ChatResponse(final_answer=mem_msg)
 
         # Slash Command /profile or /me
         if query_lower in {"/profile", "/me", "xem hồ sơ", "profile của tôi"}:

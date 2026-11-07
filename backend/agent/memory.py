@@ -1,0 +1,619 @@
+"""
+Multi-Tier Memory Management for JobAgent (LangGraph).
+
+Architecture:
+- Tầng 2 (Short-term Session Memory):
+  1. Context Eviction / Message Pruning (filtering internal worker outputs).
+  2. Sliding Window Buffer (keeping K most recent user-assistant dialogue turns).
+  3. Incremental Conversation Summarization (compressing older turns into session_summary).
+  4. Token Budgeting (preventing context window explosion and reducing latency).
+
+- Tầng 3 (Long-term Persistent Memory):
+  1. Hybrid Storage: Combines explicit Domain DB (`CandidateProfile`, `SavedJob`) with
+     LangGraph's `Store` (`PersistentLongTermStore` backed by SQLite) for cross-thread persistence.
+  2. Semantic Memory (`(user_id, "preferences")`): Implicit & explicit user preferences
+     (locations, workplace_type, min_salary, preferred_skills, target_roles, career_notes).
+  3. Episodic Memory (`(user_id, "episodic")`): Past interaction milestones, analyzed/saved jobs.
+  4. Automatic Preference Extraction & System Prompt Memory Injection across all threads.
+"""
+
+import json
+import os
+import re
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+from typing import List, Tuple, Optional, Dict, Any
+from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, SystemMessage
+from langgraph.store.memory import InMemoryStore
+
+from app.integrations.llm import model
+
+# Default constants based on system specifications
+DEFAULT_WINDOW_SIZE = 6  # 3 full Human <-> Assistant dialogue turns
+MAX_TOKEN_BUDGET = 3000
+SUMMARIZATION_THRESHOLD = 6
+MAX_EPISODIC_EVENTS = 10
+
+
+# =====================================================================
+# TẦNG 3: LONG-TERM PERSISTENT MEMORY STORE (SQLite + LangGraph Store)
+# =====================================================================
+
+class PersistentLongTermStore(InMemoryStore):
+    """
+    LangGraph-compatible Store backed by SQLite for durable cross-thread Long-Term Memory.
+    Persists namespaces like `(user_id, "preferences")` and `(user_id, "episodic")` across restarts.
+    """
+
+    def __init__(self, db_path: str = "chat_history.sqlite") -> None:
+        super().__init__()
+        self.db_path = db_path
+        self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        self._init_table()
+        self._load_from_disk()
+
+    def _init_table(self) -> None:
+        with self._conn:
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS long_term_memory_store (
+                    namespace TEXT NOT NULL,
+                    key TEXT NOT NULL,
+                    value_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (namespace, key)
+                )
+                """
+            )
+
+    def _load_from_disk(self) -> None:
+        cursor = self._conn.cursor()
+        cursor.execute("SELECT namespace, key, value_json FROM long_term_memory_store")
+        for ns_str, key, val_json in cursor.fetchall():
+            try:
+                ns_tuple = tuple(json.loads(ns_str))
+                val_dict = json.loads(val_json)
+                super().put(ns_tuple, key, val_dict)
+            except Exception:
+                continue
+
+    def put(
+        self,
+        namespace: Tuple[str, ...],
+        key: str,
+        value: Dict[str, Any],
+        index: Optional[Any] = None,
+        *,
+        ttl: Optional[float] = None,
+    ) -> None:
+        super().put(namespace, key, value, index=index, ttl=ttl)
+        ns_str = json.dumps(list(namespace))
+        val_json = json.dumps(value, ensure_ascii=False, default=str)
+        now_str = datetime.now(timezone.utc).isoformat()
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO long_term_memory_store (namespace, key, value_json, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(namespace, key) DO UPDATE SET
+                    value_json = excluded.value_json,
+                    updated_at = excluded.updated_at
+                """,
+                (ns_str, key, val_json, now_str),
+            )
+
+    def delete(self, namespace: Tuple[str, ...], key: str) -> None:
+        super().delete(namespace, key)
+        ns_str = json.dumps(list(namespace))
+        with self._conn:
+            self._conn.execute(
+                "DELETE FROM long_term_memory_store WHERE namespace = ? AND key = ?",
+                (ns_str, key),
+            )
+
+
+# Singleton store instance used by LangGraph and memory helpers
+long_term_store = PersistentLongTermStore("chat_history.sqlite")
+
+
+def get_user_long_term_preferences(
+    user_id: str,
+    store: Optional[PersistentLongTermStore] = None,
+) -> Dict[str, Any]:
+    """Retrieve cross-thread user preferences from Long-Term Store."""
+    if not user_id:
+        return {}
+    active_store = store or long_term_store
+    item = active_store.get((str(user_id), "preferences"), "user_prefs")
+    if item and isinstance(item.value, dict):
+        return dict(item.value)
+    return {}
+
+
+def save_user_long_term_preferences(
+    user_id: str,
+    prefs_update: Dict[str, Any],
+    store: Optional[PersistentLongTermStore] = None,
+) -> Dict[str, Any]:
+    """Merge and persist user preferences into Long-Term Store."""
+    if not user_id or not prefs_update:
+        return get_user_long_term_preferences(user_id, store=store)
+
+    active_store = store or long_term_store
+    current = get_user_long_term_preferences(user_id, store=active_store)
+
+    # Merge list fields uniquely
+    list_fields = {
+        "target_roles",
+        "preferred_locations",
+        "preferred_skills",
+        "disliked_companies",
+        "career_notes",
+    }
+    for k, v in prefs_update.items():
+        if v is None:
+            continue
+        if k in list_fields and isinstance(v, list):
+            existing_list = current.get(k, [])
+            if not isinstance(existing_list, list):
+                existing_list = []
+            merged = list(existing_list)
+            for elem in v:
+                if elem and elem not in merged:
+                    merged.append(elem)
+            if merged:
+                current[k] = merged
+        else:
+            current[k] = v
+
+    active_store.put((str(user_id), "preferences"), "user_prefs", current)
+    return current
+
+
+def record_episodic_event(
+    user_id: str,
+    event_type: str,
+    summary: str,
+    metadata: Optional[Dict[str, Any]] = None,
+    store: Optional[PersistentLongTermStore] = None,
+) -> List[Dict[str, Any]]:
+    """Record a significant user interaction milestone in Episodic Memory."""
+    if not user_id or not summary:
+        return []
+    active_store = store or long_term_store
+    item = active_store.get((str(user_id), "episodic"), "history")
+    events: List[Dict[str, Any]] = []
+    if item and isinstance(item.value, dict):
+        events = list(item.value.get("events", []))
+
+    new_event = {
+        "type": event_type,
+        "event_type": event_type,
+        "summary": summary,
+        "metadata": metadata or {},
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    # Avoid duplicate consecutive summaries
+    if not events or events[-1].get("summary") != summary:
+        events.append(new_event)
+
+    # Keep only most recent MAX_EPISODIC_EVENTS
+    if len(events) > MAX_EPISODIC_EVENTS:
+        events = events[-MAX_EPISODIC_EVENTS:]
+
+    active_store.put((str(user_id), "episodic"), "history", {"events": events})
+    return events
+
+
+def get_user_episodic_events(
+    user_id: str,
+    limit: int = 5,
+    store: Optional[PersistentLongTermStore] = None,
+) -> List[Dict[str, Any]]:
+    """Get recent episodic interaction events for a user."""
+    if not user_id:
+        return []
+    active_store = store or long_term_store
+    item = active_store.get((str(user_id), "episodic"), "history")
+    if item and isinstance(item.value, dict):
+        events = item.value.get("events", [])
+        if isinstance(events, list):
+            return events[-limit:]
+    return []
+
+
+def clear_user_long_term_memory(
+    user_id: str,
+    store: Optional[PersistentLongTermStore] = None,
+) -> None:
+    """Clear stored conversational preferences and episodic history for a user."""
+    if not user_id:
+        return
+    active_store = store or long_term_store
+    active_store.delete((str(user_id), "preferences"), "user_prefs")
+    active_store.delete((str(user_id), "episodic"), "history")
+
+
+# Known catalogs for fast deterministic extraction of implicit preferences
+_LOCATION_PATTERNS = {
+    "Hanoi": [r"\bhà nội\b", r"\bhanoi\b", r"\bhn\b"],
+    "Ho Chi Minh City": [r"\btp\.?\s*hcm\b", r"\bhồ chí minh\b", r"\bsài gòn\b", r"\bhcm\b", r"\bhcmc\b"],
+    "Da Nang": [r"\bđà nẵng\b", r"\bda nang\b"],
+}
+
+_SKILL_CATALOG = {
+    "Python": [r"\bpython\b"],
+    "FastAPI": [r"\bfastapi\b"],
+    "Django": [r"\bdjango\b"],
+    "React": [r"\breact(?:js)?\b"],
+    "TypeScript": [r"\btypescript\b"],
+    "Node.js": [r"\bnode\.?js\b"],
+    "Golang": [r"\bgolang\b", r"\bgo\b"],
+    "Java": [r"\bjava\b"],
+    "Spring Boot": [r"\bspring\s*boot\b"],
+    "Docker": [r"\bdocker\b"],
+    "Kubernetes": [r"\bkubernetes\b", r"\bk8s\b"],
+    "PostgreSQL": [r"\bpostgres(?:ql)?\b"],
+    "Redis": [r"\bredis\b"],
+    "AWS": [r"\baws\b"],
+    "PyTorch": [r"\bpytorch\b"],
+    "LangChain": [r"\blangchain\b"],
+    "AI/LLM": [r"\bllm\b", r"\blanggraph\b", r"\bgenai\b"],
+}
+
+_ROLE_CATALOG = {
+    "Backend Developer": [r"\bbackend\s*(?:developer|engineer|dev)?\b"],
+    "Frontend Developer": [r"\bfrontend\s*(?:developer|engineer|dev)?\b"],
+    "Fullstack Developer": [r"\bfull\s*-?\s*stack\s*(?:developer|engineer|dev)?\b"],
+    "AI Engineer": [r"\bai\s*(?:engineer|developer)\b", r"\bml\s*engineer\b"],
+    "Data Engineer": [r"\bdata\s*engineer\b"],
+    "DevOps Engineer": [r"\bdevops\s*(?:engineer)?\b"],
+}
+
+
+def extract_and_save_user_preferences(
+    user_id: str,
+    text: str,
+    store: Optional[PersistentLongTermStore] = None,
+) -> Dict[str, Any]:
+    """
+    Automatically extract implicit user preferences from conversational input
+    and persist them into Long-Term Memory Store.
+    """
+    if not user_id or not text or text.strip().startswith("/"):
+        return get_user_long_term_preferences(user_id, store=store)
+
+    text_lower = text.lower()
+    extracted: Dict[str, Any] = {}
+
+    # 1. Locations
+    locations = []
+    for canonical_loc, patterns in _LOCATION_PATTERNS.items():
+        if any(re.search(p, text_lower) for p in patterns):
+            locations.append(canonical_loc)
+    if locations:
+        extracted["preferred_locations"] = locations
+
+    # 2. Workplace type (Remote / Hybrid / Onsite)
+    if any(k in text_lower for k in ["remote", "làm từ xa", "work from home", "wfh"]):
+        extracted["workplace_type"] = "Remote"
+    elif any(k in text_lower for k in ["hybrid", "linh hoạt"]):
+        extracted["workplace_type"] = "Hybrid"
+    elif any(k in text_lower for k in ["onsite", "tại văn phòng"]):
+        extracted["workplace_type"] = "Onsite"
+
+    # 3. Minimum Salary (e.g., "trên 25 triệu", "tối thiểu 30m", "lương 35tr", "$2000")
+    sal_match_vnd = re.search(
+        r"(?:lương|mức lương|tối thiểu|trên|từ|>|>=)\s*(\d{1,3})\s*(?:triệu|tr\b|m\b|củ)",
+        text_lower,
+    )
+    if not sal_match_vnd:
+        sal_match_vnd = re.search(r"(\d{1,3})\s*(?:triệu|tr\b|m\b|củ)\s*(?:trở lên|tối thiểu)?", text_lower)
+    if sal_match_vnd:
+        val = int(sal_match_vnd.group(1))
+        if 5 <= val <= 200:
+            extracted["min_salary"] = val * 1_000_000
+
+    # 4. Skills
+    skills = []
+    for canonical_skill, patterns in _SKILL_CATALOG.items():
+        if any(re.search(p, text_lower) for p in patterns):
+            skills.append(canonical_skill)
+    if skills:
+        extracted["preferred_skills"] = skills
+
+    # 5. Target Roles
+    roles = []
+    for canonical_role, patterns in _ROLE_CATALOG.items():
+        if any(re.search(p, text_lower) for p in patterns):
+            roles.append(canonical_role)
+    if roles:
+        extracted["target_roles"] = roles
+
+    # 6. Career notes / company preferences
+    notes = []
+    if "không thích outsource" in text_lower or "né outsource" in text_lower:
+        notes.append("Không thích môi trường Outsource")
+    if "thích product" in text_lower or "công ty product" in text_lower or "ưu tiên product" in text_lower:
+        notes.append("Ưu tiên công ty Product")
+    if notes:
+        extracted["career_notes"] = notes
+
+    if extracted:
+        return save_user_long_term_preferences(user_id, extracted, store=store)
+    return get_user_long_term_preferences(user_id, store=store)
+
+
+def _fetch_domain_profile_and_saved_summary(user_id: str) -> Dict[str, Any]:
+    """Fetch explicit CandidateProfile and SavedJobs from the relational DB if available."""
+    result: Dict[str, Any] = {}
+    if not user_id:
+        return result
+    try:
+        user_uuid = uuid.UUID(str(user_id))
+    except ValueError:
+        return result
+
+    try:
+        from app.core.database import SessionLocal
+        from app.models.profile import CandidateProfile
+        from app.models.saved_job import SavedJob
+        from app.models.job import Job
+
+        db = SessionLocal()
+        try:
+            profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == user_uuid).first()
+            if profile:
+                if profile.target_roles:
+                    result["profile_roles"] = list(profile.target_roles)[:5]
+                if profile.skills:
+                    skill_names = [
+                        s.get("name") if isinstance(s, dict) else str(s)
+                        for s in profile.skills
+                        if s
+                    ]
+                    result["profile_skills"] = skill_names[:10]
+                if profile.summary:
+                    result["profile_summary"] = str(profile.summary)[:180]
+
+            saved_rows = (
+                db.query(SavedJob, Job)
+                .join(Job, SavedJob.job_id == Job.id)
+                .filter(SavedJob.user_id == user_uuid)
+                .order_by(SavedJob.created_at.desc())
+                .limit(5)
+                .all()
+            )
+            if saved_rows:
+                result["saved_jobs"] = [f"{job.title} ({job.company})" for _, job in saved_rows]
+        finally:
+            db.close()
+    except Exception:
+        pass
+    return result
+
+
+def build_long_term_memory_block(
+    user_id: Optional[str],
+    store: Optional[PersistentLongTermStore] = None,
+) -> str:
+    """
+    Build a compact Long-Term Memory context block (<= 300 tokens) combining:
+    1. Explicit CandidateProfile & SavedJobs from Domain DB.
+    2. Implicit user preferences from PersistentLongTermStore.
+    3. Recent episodic events from PersistentLongTermStore.
+    """
+    if not user_id:
+        return ""
+
+    domain_info = _fetch_domain_profile_and_saved_summary(str(user_id))
+    prefs = get_user_long_term_preferences(str(user_id), store=store)
+    episodic = get_user_episodic_events(str(user_id), limit=4, store=store)
+
+    lines: List[str] = []
+
+    # Merge target roles
+    roles = list(dict.fromkeys((domain_info.get("profile_roles") or []) + (prefs.get("target_roles") or [])))
+    if roles:
+        lines.append(f"- Vị trí mục tiêu (Target Roles): {', '.join(roles)}")
+
+    # Merge core skills
+    skills = list(dict.fromkeys((domain_info.get("profile_skills") or []) + (prefs.get("preferred_skills") or [])))
+    if skills:
+        lines.append(f"- Kỹ năng cốt lõi & Ưu tiên: {', '.join(skills[:12])}")
+
+    # Locations & Workplace type
+    locs = prefs.get("preferred_locations") or []
+    wp_type = prefs.get("workplace_type")
+    loc_parts = []
+    if locs:
+        loc_parts.append(f"Địa điểm: {', '.join(locs)}")
+    if wp_type:
+        loc_parts.append(f"Hình thức: {wp_type}")
+    if loc_parts:
+        lines.append(f"- Sở thích làm việc: {' | '.join(loc_parts)}")
+
+    # Min salary
+    min_sal = prefs.get("min_salary")
+    if min_sal:
+        sal_m = min_sal // 1_000_000 if min_sal >= 1_000_000 else min_sal
+        lines.append(f"- Mức lương kỳ vọng tối thiểu: >= {sal_m} triệu VND")
+
+    # Career notes
+    notes = prefs.get("career_notes") or []
+    if notes:
+        lines.append(f"- Ghi chú sở thích: {'; '.join(notes)}")
+
+    # Saved jobs from DB
+    saved_jobs = domain_info.get("saved_jobs") or []
+    if saved_jobs:
+        lines.append(f"- Việc làm đã lưu: {', '.join(saved_jobs)}")
+
+    # Episodic history
+    if episodic:
+        ep_strs = [e.get("summary", "") for e in episodic if e.get("summary")]
+        if ep_strs:
+            lines.append(f"- Lịch sử tương tác gần đây: {'; '.join(ep_strs)}")
+
+    return "\n".join(lines)
+
+
+# =====================================================================
+# TẦNG 2: SHORT-TERM SESSION MEMORY (Sliding Window & Summarization)
+# =====================================================================
+
+def is_dialogue_message(msg: BaseMessage) -> bool:
+    """Check if message is part of user-facing dialogue (not internal worker raw data/tool dumps)."""
+    if isinstance(msg, HumanMessage) or getattr(msg, "type", None) == "human":
+        return True
+    if isinstance(msg, AIMessage) or getattr(msg, "type", None) == "ai":
+        name = getattr(msg, "name", None)
+        # Only keep final responder messages or messages without internal worker names
+        if name in {None, "", "responder"}:
+            return True
+    return False
+
+
+def filter_dialogue_messages(messages: List[BaseMessage]) -> List[BaseMessage]:
+    """Filter out internal worker tool calls/logs, preserving user-assistant dialogue flow."""
+    return [m for m in messages if is_dialogue_message(m)]
+
+
+def estimate_tokens(text: str) -> int:
+    """Fast approximation of token count (~4 chars per token)."""
+    if not text:
+        return 0
+    return max(1, len(str(text)) // 4 + 1)
+
+
+def partition_messages_for_window(
+    messages: List[BaseMessage],
+    window_size: int = DEFAULT_WINDOW_SIZE,
+) -> Tuple[List[BaseMessage], List[BaseMessage]]:
+    """
+    Split messages into:
+    - old_messages: candidates outside window for summarization
+    - recent_messages: kept intact in the sliding window
+    """
+    clean_messages = filter_dialogue_messages(messages)
+    if len(clean_messages) <= window_size:
+        return [], clean_messages
+
+    old_messages = clean_messages[:-window_size]
+    recent_messages = clean_messages[-window_size:]
+    return old_messages, recent_messages
+
+
+def summarize_conversation_turns(
+    old_messages: List[BaseMessage],
+    existing_summary: Optional[str] = None,
+) -> str:
+    """
+    Incrementally summarize older messages into a concise summary.
+    Includes deterministic fallback for test/offline environments.
+    """
+    if not old_messages:
+        return existing_summary or ""
+
+    lines = []
+    for m in old_messages:
+        role = "Người dùng" if (isinstance(m, HumanMessage) or getattr(m, "type", None) == "human") else "Trợ lý AI"
+        content = m.content if isinstance(m.content, str) else str(m.content)
+        # Truncate overly long single messages in summarization buffer
+        if len(content) > 300:
+            content = content[:300] + "..."
+        lines.append(f"- {role}: {content}")
+
+    dialogue_text = "\n".join(lines)
+
+    # In testing or when API key is missing, use fast deterministic extractive summarization
+    if os.getenv("TESTING") == "1" or not os.getenv("GEMINI_API_KEY"):
+        summary_points = []
+        if existing_summary and existing_summary.strip():
+            summary_points.append(existing_summary.strip())
+        summary_points.append(f"Ngữ cảnh gần nhất: {dialogue_text[:350]}")
+        return "\n".join(summary_points)
+
+    prompt = f"""Bạn là bộ phận quản lý bộ nhớ (Short-term Session Memory) của AI Job Search Assistant.
+Nhiệm vụ: Cập nhật bản tóm tắt ngắn gọn (3-5 câu gạch đầu dòng) về ngữ cảnh hội thoại của người dùng dựa trên thông tin cũ và các lượt đối thoại mới.
+
+Bản tóm tắt trước đó (nếu có):
+{existing_summary or "Chưa có"}
+
+Các lượt đối thoại cũ cần tóm tắt nén lại:
+{dialogue_text}
+
+Yêu cầu tóm tắt:
+- Giữ lại các tiêu chí tìm việc quan trọng (vị trí/chức danh, địa điểm, kỹ năng, lương, hình thức remote/onsite).
+- Ghi nhận các công việc hoặc thao tác người dùng đã thực hiện (lưu job, so sánh, phân tích).
+- Trả về dạng gạch đầu dòng súc tích, không chào hỏi, không dài dòng.
+"""
+    try:
+        res = model.invoke([HumanMessage(content=prompt)])
+        content = res.content if isinstance(res.content, str) else str(res.content)
+        return content.strip()
+    except Exception:
+        # Fallback if LLM invocation fails
+        base = existing_summary.strip() + "\n" if existing_summary else ""
+        return f"{base}Các trao đổi trước:\n{dialogue_text[:300]}".strip()
+
+
+def build_memory_context_messages(
+    system_prompt: str,
+    messages: List[BaseMessage],
+    session_summary: Optional[str] = None,
+    window_size: int = DEFAULT_WINDOW_SIZE,
+    token_budget: int = MAX_TOKEN_BUDGET,
+    include_worker_results_in_current_turn: bool = True,
+    user_id: Optional[str] = None,
+    store: Optional[PersistentLongTermStore] = None,
+) -> List[BaseMessage]:
+    """
+    Construct the optimized context messages for LLM invocation:
+    1. System prompt enhanced with:
+       - [HỒ SƠ & BỘ NHỚ DÀI HẠN CỦA NGƯỜI DÙNG (LONG-TERM MEMORY)] (Tầng 3, if user_id has data)
+       - [TÓM TẮT NGỮ CẢNH HỘI THOẠI TRƯỚC ĐÓ (SHORT-TERM SESSION MEMORY)] (Tầng 2, if summary exists)
+    2. Sliding window of recent dialogue messages.
+    3. Respects token budget and ensures proper formatting.
+    """
+    # Evict and window
+    _, recent_dialogue = partition_messages_for_window(messages, window_size=window_size)
+
+    # Build enriched system prompt
+    system_content_parts = [system_prompt.strip()]
+
+    # Inject Tầng 3: Long-Term Persistent Memory
+    if user_id:
+        ltm_block = build_long_term_memory_block(user_id, store=store)
+        if ltm_block and ltm_block.strip():
+            system_content_parts.append(
+                f"[HỒ SƠ & BỘ NHỚ DÀI HẠN CỦA NGƯỜI DÙNG (LONG-TERM MEMORY)]:\n{ltm_block.strip()}"
+            )
+
+    # Inject Tầng 2: Short-Term Session Summary
+    if session_summary and session_summary.strip():
+        system_content_parts.append(
+            f"[TÓM TẮT NGỮ CẢNH HỘI THOẠI TRƯỚC ĐÓ (SHORT-TERM SESSION MEMORY)]:\n{session_summary.strip()}"
+        )
+
+    enriched_system_msg = SystemMessage(content="\n\n".join(system_content_parts))
+
+    # Add recent messages while respecting token budget
+    total_tokens = estimate_tokens(enriched_system_msg.content)
+    selected_msgs: List[BaseMessage] = []
+
+    for msg in reversed(recent_dialogue):
+        msg_tokens = estimate_tokens(str(msg.content))
+        if total_tokens + msg_tokens > token_budget and selected_msgs:
+            break
+        selected_msgs.insert(0, msg)
+        total_tokens += msg_tokens
+
+    # If current turn has worker messages that need to be seen by the current node (e.g. supervisor routing after worker)
+    if include_worker_results_in_current_turn and messages:
+        last_msg = messages[-1]
+        if not is_dialogue_message(last_msg) and (not selected_msgs or selected_msgs[-1] != last_msg):
+            selected_msgs.append(last_msg)
+
+    return [enriched_system_msg] + selected_msgs

@@ -77,7 +77,7 @@ Gõ lệnh nhanh \`/help\` hoặc nhấn các gợi ý bên dưới để bắt 
       // Backend not running, smoothly transition to simulation
     }
 
-    // 2. Intelligent Simulation Engine (AG-12, AG-13, AG-14, AG-17, AG-18)
+    // 2. Intelligent Simulation Engine (AG-12, AG-13, AG-14, AG-17, AG-18), run if backend is not running
     await new Promise(r => setTimeout(r, 450));
 
     // Slash Command /help or /?
