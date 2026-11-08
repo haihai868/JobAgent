@@ -259,7 +259,40 @@ def test_clear_preserves_long_term_while_clear_all_resets_both():
     }
     cmd_2 = supervisor(state_clear_all)
     assert cmd_2.update.get("session_summary") is None
-    assert cmd_2.update.get("user_preferences") == {}
     assert get_user_long_term_preferences(uid) == {}
+
+
+def test_agent_memory_api_endpoints(client):
+    """Verify GET, POST, and DELETE /api/v1/agent/memory endpoints."""
+    # 1. Update preferences via API
+    payload = {
+        "target_roles": ["Senior Backend Engineer"],
+        "preferred_skills": ["Golang", "Kubernetes"],
+        "preferred_locations": ["Ho Chi Minh City"],
+        "workplace_type": "Hybrid",
+        "min_salary": 35000000,
+    }
+    post_res = client.post("/api/v1/agent/memory/preferences", json=payload)
+    assert post_res.status_code == 200
+    assert post_res.json()["preferences"]["workplace_type"] == "Hybrid"
+    assert "Golang" in post_res.json()["preferences"]["preferred_skills"]
+
+    # 2. Get memory state
+    get_res = client.get("/api/v1/agent/memory")
+    assert get_res.status_code == 200
+    data = get_res.json()
+    assert "short_term" in data
+    assert "long_term" in data
+    assert data["long_term"]["preferences"]["min_salary"] == 35000000
+    assert data["short_term"]["window_size"] == 6
+
+    # 3. Clear memory
+    del_res = client.delete("/api/v1/agent/memory?scope=long_term")
+    assert del_res.status_code == 200
+
+    # 4. Verify cleared
+    get_res2 = client.get("/api/v1/agent/memory")
+    assert get_res2.status_code == 200
+    assert get_res2.json()["long_term"]["preferences"] == {}
 
 

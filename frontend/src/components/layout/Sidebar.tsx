@@ -6,11 +6,11 @@ import {
   UserCheck,
   Briefcase,
   Bookmark,
-  Sparkles,
-  Bot,
+  Compass,
   FileCode,
   DollarSign,
   Layers,
+  Mic,
 } from 'lucide-react';
 
 export const Sidebar: React.FC = () => {
@@ -28,12 +28,12 @@ export const Sidebar: React.FC = () => {
       {/* Brand Header */}
       <div className="sidebar-header">
         <div className="brand-badge">
-          <Bot size={22} />
+          <Compass size={20} />
         </div>
         <div>
-          <div className="brand-title">JobAgent AI</div>
+          <div className="brand-title">JobAgent</div>
           <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', fontWeight: 500 }}>
-            Career & Job Search Assistant
+            Tìm kiếm việc làm thông minh
           </div>
         </div>
       </div>
@@ -88,8 +88,8 @@ export const Sidebar: React.FC = () => {
           className={`nav-item ${activeTab === 'assistant' ? 'active' : ''}`}
           onClick={() => handleNavClick('assistant')}
         >
-          <Sparkles size={18} color="var(--hitl-border)" />
-          <span style={{ color: 'var(--hitl-border)', fontWeight: 600 }}>Trợ lý AI</span>
+          <Compass size={18} />
+          <span>Chatbot AI</span>
         </button>
 
         {/* Upcoming Features Section */}
@@ -102,7 +102,7 @@ export const Sidebar: React.FC = () => {
           style={{ opacity: 0.65, cursor: 'help' }}
           title="Giả lập phỏng vấn kỹ thuật và văn hóa với AI"
         >
-          <Bot size={18} />
+          <Mic size={18} />
           <span>Phỏng vấn thử AI</span>
           <span className="badge" style={{ background: 'rgba(255,255,255,0.06)', color: 'var(--text-dim)', fontSize: '0.65rem' }}>
             Sắp ra mắt

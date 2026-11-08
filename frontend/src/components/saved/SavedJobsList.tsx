@@ -20,13 +20,13 @@ export const SavedJobsList: React.FC = () => {
             <Bookmark size={32} />
           </div>
           <h2 style={{ fontSize: '1.35rem', color: 'var(--text-main)', margin: 0 }}>
-            Việc Làm Đã Lưu
+            Việc làm đã lưu
           </h2>
           <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)', lineHeight: 1.6, margin: 0 }}>
             Danh sách việc làm quan tâm (Shortlist) và các ghi chú chuẩn bị phỏng vấn được gắn liền với tài khoản cá nhân. Vui lòng đăng nhập để xem danh sách của bạn.
           </p>
           <button className="btn btn-primary" onClick={() => openAuthModal('login')} style={{ marginTop: 8 }}>
-            Đăng nhập để xem Việc làm đã lưu
+            Đăng nhập để xem việc làm đã lưu
           </button>
         </div>
       </div>
@@ -49,7 +49,7 @@ export const SavedJobsList: React.FC = () => {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 28 }}>
         <div>
           <h1 style={{ fontSize: '1.6rem', color: 'var(--text-main)', marginBottom: 6 }}>
-            Việc Làm Đã Lưu ({savedJobs.length})
+            Việc làm đã lưu ({savedJobs.length})
           </h1>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>
             Danh sách việc làm quan tâm (Shortlist) của bạn. Bạn có thể thêm ghi chú riêng cho từng vị trí

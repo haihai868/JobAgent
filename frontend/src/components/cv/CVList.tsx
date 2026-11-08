@@ -26,7 +26,7 @@ export const CVList: React.FC = () => {
             <FileText size={32} />
           </div>
           <h2 style={{ fontSize: '1.35rem', color: 'var(--text-main)', margin: 0 }}>
-            Quản Lý CV Cá Nhân
+            Quản lý CV cá nhân
           </h2>
           <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)', lineHeight: 1.6, margin: 0 }}>
             Tệp CV và dữ liệu ứng tuyển được lưu trữ riêng biệt cho từng tài khoản. Vui lòng đăng nhập để xem danh sách CV và tải lên các bản CV mới của bạn.
@@ -53,7 +53,7 @@ export const CVList: React.FC = () => {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 28 }}>
         <div>
           <h1 style={{ fontSize: '1.6rem', color: 'var(--text-main)', marginBottom: 6 }}>
-            Quản Lý CV Cá Nhân ({cvs.length})
+            Quản lý CV cá nhân ({cvs.length})
           </h1>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>
             Lưu trữ nhiều phiên bản CV theo các định hướng nghề nghiệp khác nhau. 

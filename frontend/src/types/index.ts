@@ -230,3 +230,47 @@ export interface NotificationListResponse {
   total_pages: number;
 }
 
+export interface ChatSession {
+  id: string; // thread_id
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  messages: ChatMessage[];
+}
+
+export interface ShortTermMemoryState {
+  thread_id: string;
+  window_size: number;
+  max_token_budget: number;
+  active_turns_count: number;
+  estimated_tokens: number;
+  session_summary: string;
+}
+
+export interface LongTermPreferences {
+  target_roles?: string[];
+  preferred_skills?: string[];
+  preferred_locations?: string[];
+  workplace_type?: string;
+  min_salary?: number;
+  career_notes?: string[];
+}
+
+export interface EpisodicEvent {
+  type: string;
+  summary: string;
+  timestamp: string;
+  metadata?: Record<string, any>;
+}
+
+export interface AgentMemoryState {
+  user_id: string;
+  short_term: ShortTermMemoryState;
+  long_term: {
+    preferences: LongTermPreferences;
+    episodic_events: EpisodicEvent[];
+    memory_block: string;
+  };
+}
+
+

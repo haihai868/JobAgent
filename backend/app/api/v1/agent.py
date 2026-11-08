@@ -19,6 +19,12 @@ from agent.memory import (
     extract_and_save_user_preferences,
     build_long_term_memory_block,
     clear_user_long_term_memory,
+    get_user_long_term_preferences,
+    save_user_long_term_preferences,
+    get_user_episodic_events,
+    DEFAULT_WINDOW_SIZE,
+    MAX_TOKEN_BUDGET,
+    estimate_tokens,
 )
 
 router = APIRouter(prefix="/agent", tags=["Chatbot Agent"])
@@ -86,13 +92,13 @@ def chat_with_agent(
 
         if query_lower in {"/clear all", "/reset all"}:
             clear_user_long_term_memory(str(user_id))
-            return ChatResponse(final_answer="✅ Đã làm mới hoàn toàn cả bộ nhớ phiên (Short-term) và bộ nhớ dài hạn (Long-term).")
+            return ChatResponse(final_answer="✅ Đã làm mới hoàn toàn cả bộ nhớ phiên và bộ nhớ dài hạn.")
 
         # Slash Command /memory
         if query_lower == "/memory":
             ltm_block = build_long_term_memory_block(str(user_id))
             mem_msg = (
-                f"### 🧠 Bộ nhớ Dài hạn (Long-Term Memory)\n{ltm_block}"
+                f"### 🧠 Bộ nhớ dài hạn\n{ltm_block}"
                 if ltm_block
                 else "🧠 Hiện chưa có sở thích dài hạn nào được ghi nhận. Hãy trò chuyện về vị trí, kỹ năng, mức lương hoặc địa điểm bạn mong muốn!"
             )
@@ -105,7 +111,7 @@ def chat_with_agent(
             skills_str = ", ".join([s["name"] if isinstance(s, dict) else str(s) for s in prof.get("skills", [])])
             roles_str = ", ".join(prof.get("target_roles", [])) or "Chưa cập nhật"
             msg = (
-                f"### 👤 Hồ sơ Ứng viên Cá nhân\n"
+                f"### 👤 Hồ sơ ứng viên cá nhân\n"
                 f"- **Vị trí mong muốn:** {roles_str}\n"
                 f"- **Tóm tắt:** {prof.get('summary', 'Chưa có tóm tắt')}\n"
                 f"- **Kỹ năng chuyên môn:** {skills_str or 'Chưa cập nhật'}\n"
@@ -121,7 +127,7 @@ def chat_with_agent(
             if not items:
                 return ChatResponse(final_answer="Bạn chưa lưu công việc nào. Hãy tìm kiếm việc làm và lưu lại các cơ hội tiềm năng!")
             
-            lines = ["### 💾 Danh sách Việc làm Đã lưu:"]
+            lines = ["### 💾 Danh sách việc làm đã lưu:"]
             for idx, item in enumerate(items[:5], 1):
                 j = item.get("job", {})
                 lines.append(f"{idx}. **{j.get('title')}** — {j.get('company')} ({j.get('location')})")
@@ -297,4 +303,92 @@ def resume_agent_action(
         # Fallback response
         msg = "✅ Thao tác đã được xác nhận và thực thi thành công vào tài khoản của bạn." if confirmed else "Đã hủy bỏ thao tác theo yêu cầu."
         return ResumeResponse(final_answer=msg)
+
+
+class PreferencesUpdateRequest(BaseModel):
+    target_roles: Optional[List[str]] = None
+    preferred_skills: Optional[List[str]] = None
+    preferred_locations: Optional[List[str]] = None
+    workplace_type: Optional[str] = None
+    min_salary: Optional[int] = None
+    career_notes: Optional[List[str]] = None
+
+
+@router.get("/memory")
+def get_agent_memory(
+    thread_id: Optional[str] = None,
+    current_user: Optional[User] = Depends(get_current_user_optional),
+):
+    """
+    Retrieve Multi-Tier Memory State for UI visualization:
+    - Short-term session memory (active window, budget, session summary)
+    - Long-term persistent memory (semantic preferences, episodic milestones)
+    """
+    user_id = str(current_user.id if current_user else uuid.UUID("550e8400-e29b-41d4-a716-446655440000"))
+    prefs = get_user_long_term_preferences(user_id)
+    episodic = get_user_episodic_events(user_id, limit=6)
+    memory_block = build_long_term_memory_block(user_id)
+
+    session_summary = ""
+    active_turns_count = 0
+    estimated_tokens = 0
+
+    if thread_id:
+        try:
+            config = {"configurable": {"thread_id": thread_id}}
+            state_snapshot = graph.get_state(config)
+            if state_snapshot and state_snapshot.values:
+                session_summary = state_snapshot.values.get("session_summary", "")
+                msgs = state_snapshot.values.get("messages", [])
+                active_turns_count = len(msgs)
+                all_text = " ".join([getattr(m, "content", "") for m in msgs]) + session_summary
+                estimated_tokens = estimate_tokens(all_text)
+        except Exception:
+            pass
+
+    return {
+        "user_id": user_id,
+        "short_term": {
+            "thread_id": thread_id or "default",
+            "window_size": DEFAULT_WINDOW_SIZE,
+            "max_token_budget": MAX_TOKEN_BUDGET,
+            "active_turns_count": active_turns_count,
+            "estimated_tokens": estimated_tokens,
+            "session_summary": session_summary,
+        },
+        "long_term": {
+            "preferences": prefs,
+            "episodic_events": episodic,
+            "memory_block": memory_block,
+        },
+    }
+
+
+@router.post("/memory/preferences")
+def update_user_preferences_endpoint(
+    request: PreferencesUpdateRequest,
+    current_user: Optional[User] = Depends(get_current_user_optional),
+):
+    """
+    Update or augment user long-term preferences directly from UI.
+    """
+    user_id = str(current_user.id if current_user else uuid.UUID("550e8400-e29b-41d4-a716-446655440000"))
+    update_data = {k: v for k, v in request.model_dump().items() if v is not None}
+    saved = save_user_long_term_preferences(user_id, update_data)
+    return {"message": "Cập nhật sở thích dài hạn thành công", "preferences": saved}
+
+
+@router.delete("/memory")
+def clear_agent_memory(
+    scope: str = "long_term",
+    thread_id: Optional[str] = None,
+    current_user: Optional[User] = Depends(get_current_user_optional),
+):
+    """
+    Clear long-term and/or short-term memory store.
+    """
+    user_id = str(current_user.id if current_user else uuid.UUID("550e8400-e29b-41d4-a716-446655440000"))
+    if scope in {"all", "long_term"}:
+        clear_user_long_term_memory(user_id)
+    return {"message": f"Đã làm mới bộ nhớ ({scope}) thành công", "scope": scope}
 

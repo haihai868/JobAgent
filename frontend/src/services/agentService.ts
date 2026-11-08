@@ -1,9 +1,22 @@
-import { ChatMessage, PendingAction, ClarifyData, FitAnalysisData, SkillGapData, ComparisonData, CVDraftData } from '../types';
+import {
+  ChatMessage,
+  PendingAction,
+  ClarifyData,
+  FitAnalysisData,
+  SkillGapData,
+  ComparisonData,
+  CVDraftData,
+  ChatSession,
+  AgentMemoryState,
+  LongTermPreferences,
+} from '../types';
 import { apiService, getToken } from './api';
 import { initialJobs } from './mockData';
 
 const API_BASE = (import.meta.env?.VITE_API_URL as string) || 'http://localhost:8000/api/v1';
 const THREAD_KEY = 'jobagent_chat_thread_id';
+const SESSIONS_STORAGE_KEY = 'jobagent_chat_sessions_v1';
+const MEMORY_STORAGE_KEY = 'jobagent_local_memory_prefs';
 
 export function getThreadId(): string {
   let threadId = localStorage.getItem(THREAD_KEY);
@@ -12,6 +25,10 @@ export function getThreadId(): string {
     localStorage.setItem(THREAD_KEY, threadId);
   }
   return threadId;
+}
+
+export function setThreadId(id: string): void {
+  localStorage.setItem(THREAD_KEY, id);
 }
 
 export function resetThreadId(): string {
@@ -40,9 +57,10 @@ Gõ lệnh nhanh \`/help\` hoặc nhấn các gợi ý bên dưới để bắt 
 
   sendMessage: async (
     userQuery: string,
-    onProgress?: (partial: string) => void
+    onProgress?: (partial: string) => void,
+    explicitThreadId?: string
   ): Promise<ChatMessage> => {
-    const threadId = getThreadId();
+    const threadId = explicitThreadId || getThreadId();
     const queryLower = userQuery.toLowerCase().trim();
     const token = getToken();
 
@@ -85,7 +103,7 @@ Gõ lệnh nhanh \`/help\` hoặc nhấn các gợi ý bên dưới để bắt 
       return {
         id: 'msg_' + Date.now(),
         sender: 'assistant',
-        content: `### Danh sách Lệnh Nhanh (Slash Commands)
+        content: `### Danh sách lệnh nhanh
 - \`/search [từ khóa]\`: Tìm việc làm phù hợp theo tiêu chí hoặc kỹ năng.
 - \`/match [tên job hoặc số #]\`: Đánh giá mức độ phù hợp và độ tương thích với JD.
 - \`/gap [tên job hoặc số #]\`: Phân tích sâu lỗ hổng kỹ năng & lộ trình bổ sung 4 bước.
@@ -125,7 +143,7 @@ Gõ lệnh nhanh \`/help\` hoặc nhấn các gợi ý bên dưới để bắt 
       return {
         id: 'msg_' + Date.now(),
         sender: 'assistant',
-        content: `### 👤 Hồ sơ Ứng viên Cá nhân
+        content: `### 👤 Hồ sơ ứng viên cá nhân
 - **Vị trí mong muốn:** ${rolesStr}
 - **Tóm tắt năng lực:** ${prof.summary || 'Chưa cập nhật'}
 - **Kỹ năng chuyên môn:** ${skillsStr}
@@ -161,7 +179,7 @@ Gõ lệnh nhanh \`/help\` hoặc nhấn các gợi ý bên dưới để bắt 
       return {
         id: 'msg_' + Date.now(),
         sender: 'assistant',
-        content: `### 💾 Danh sách Việc làm Đã lưu:\n${listStr}\n\n💡 *Gõ \`/compare\` để so sánh nhanh các công việc này.*`,
+        content: `### 💾 Danh sách việc làm đã lưu:\n${listStr}\n\n💡 *Gõ \`/compare\` để so sánh nhanh các công việc này.*`,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
     }
@@ -391,6 +409,191 @@ Gõ lệnh nhanh \`/help\` hoặc nhấn các gợi ý bên dưới để bắt 
         content: `❌ **Đã hủy bỏ:** Thao tác đã được hủy bỏ theo yêu cầu của bạn. Không có bất kỳ thay đổi nào trong cơ sở dữ liệu.`,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
+    }
+  },
+
+  // =========================================================================
+  // CHAT SESSIONS MANAGEMENT (Multi-thread Support)
+  // =========================================================================
+  getSessions: (): ChatSession[] => {
+    try {
+      const raw = localStorage.getItem(SESSIONS_STORAGE_KEY);
+      if (raw) {
+        const parsed: ChatSession[] = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed;
+        }
+      }
+    } catch {
+      // Fallback
+    }
+
+    // Default initial session
+    const currentId = getThreadId();
+    const initialSession: ChatSession = {
+      id: currentId,
+      title: 'Hội thoại chính',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      messages: [agentService.getInitialWelcomeMessage()],
+    };
+    localStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify([initialSession]));
+    return [initialSession];
+  },
+
+  saveSessions: (sessions: ChatSession[]): void => {
+    try {
+      localStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(sessions));
+    } catch {
+      // Ignore quota errors
+    }
+  },
+
+  createNewSession: (title?: string): ChatSession => {
+    const newId = resetThreadId();
+    const sessions = agentService.getSessions();
+    const sessionCount = sessions.length + 1;
+    const newSession: ChatSession = {
+      id: newId,
+      title: title || `Phiên tìm việc #${sessionCount}`,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      messages: [agentService.getInitialWelcomeMessage()],
+    };
+    const updated = [newSession, ...sessions];
+    agentService.saveSessions(updated);
+    setThreadId(newId);
+    return newSession;
+  },
+
+  deleteSession: (sessionId: string): ChatSession[] => {
+    const sessions = agentService.getSessions().filter(s => s.id !== sessionId);
+    if (sessions.length === 0) {
+      const fresh = agentService.createNewSession();
+      return [fresh];
+    }
+    agentService.saveSessions(sessions);
+    if (getThreadId() === sessionId) {
+      setThreadId(sessions[0].id);
+    }
+    return sessions;
+  },
+
+  // =========================================================================
+  // MULTI-TIER MEMORY MANAGEMENT (Short-term & Long-term)
+  // =========================================================================
+  getMemory: async (threadId?: string): Promise<AgentMemoryState> => {
+    const activeThread = threadId || getThreadId();
+    const token = getToken();
+
+    try {
+      const headers: Record<string, string> = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+
+      const res = await fetch(`${API_BASE}/agent/memory?thread_id=${activeThread}`, { headers });
+      if (res.ok) {
+        return await res.json();
+      }
+    } catch {
+      // Fallback to client simulated memory
+    }
+
+    // Client-side fallback state
+    let localPrefs: LongTermPreferences = {
+      target_roles: ['Backend Developer', 'AI Engineer'],
+      preferred_skills: ['Python', 'FastAPI', 'React', 'Docker'],
+      preferred_locations: ['Hà Nội', 'Remote'],
+      workplace_type: 'Remote',
+      min_salary: 25000000,
+      career_notes: ['Ưu tiên công ty Product', 'Thích làm việc linh hoạt'],
+    };
+
+    try {
+      const saved = localStorage.getItem(MEMORY_STORAGE_KEY);
+      if (saved) localPrefs = JSON.parse(saved);
+    } catch {
+      // Keep defaults
+    }
+
+    return {
+      user_id: '550e8400-e29b-41d4-a716-446655440000',
+      short_term: {
+        thread_id: activeThread,
+        window_size: 6,
+        max_token_budget: 3000,
+        active_turns_count: 4,
+        estimated_tokens: 420,
+        session_summary: 'Người dùng đang tìm kiếm cơ hội Senior Backend / AI Engineer tại Hà Nội hoặc Remote.',
+      },
+      long_term: {
+        preferences: localPrefs,
+        episodic_events: [
+          {
+            type: 'fit_analysis',
+            summary: 'Đã phân tích độ phù hợp với vị trí Senior Backend Engineer',
+            timestamp: new Date().toISOString(),
+          },
+          {
+            type: 'saved_job',
+            summary: 'Đã lưu việc làm Python Developer tại FPT Software',
+            timestamp: new Date().toISOString(),
+          },
+        ],
+        memory_block: `- Vị trí mục tiêu: ${localPrefs.target_roles?.join(', ')}\n- Kỹ năng cốt lõi: ${localPrefs.preferred_skills?.join(', ')}\n- Địa điểm: ${localPrefs.preferred_locations?.join(', ')} | Hình thức: ${localPrefs.workplace_type}\n- Mức lương kỳ vọng: >= ${(localPrefs.min_salary || 0) / 1000000} triệu VND`,
+      },
+    };
+  },
+
+  updatePreferences: async (prefs: Partial<LongTermPreferences>): Promise<LongTermPreferences> => {
+    const token = getToken();
+
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+
+      const res = await fetch(`${API_BASE}/agent/memory/preferences`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(prefs),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        return data.preferences;
+      }
+    } catch {
+      // Fallback
+    }
+
+    // Save locally
+    try {
+      const current = localStorage.getItem(MEMORY_STORAGE_KEY);
+      const obj = current ? JSON.parse(current) : {};
+      const merged = { ...obj, ...prefs };
+      localStorage.setItem(MEMORY_STORAGE_KEY, JSON.stringify(merged));
+      return merged;
+    } catch {
+      return prefs as LongTermPreferences;
+    }
+  },
+
+  clearMemory: async (scope: 'all' | 'short_term' | 'long_term' = 'long_term', threadId?: string): Promise<void> => {
+    const activeThread = threadId || getThreadId();
+    const token = getToken();
+
+    try {
+      const headers: Record<string, string> = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+
+      await fetch(`${API_BASE}/agent/memory?scope=${scope}&thread_id=${activeThread}`, {
+        method: 'DELETE',
+        headers,
+      });
+    } catch {
+      // Fallback
+    }
+
+    if (scope === 'all' || scope === 'long_term') {
+      localStorage.removeItem(MEMORY_STORAGE_KEY);
     }
   },
 };

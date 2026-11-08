@@ -79,7 +79,7 @@ export const ProfileEditor: React.FC = () => {
             <UserCheck size={32} />
           </div>
           <h2 style={{ fontSize: '1.35rem', color: 'var(--text-main)', margin: 0 }}>
-            Hồ Sơ Ứng Viên Cá Nhân
+            Hồ sơ ứng viên cá nhân
           </h2>
           <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)', lineHeight: 1.6, margin: 0 }}>
             Hồ sơ năng lực (Candidate Profile) là thông tin cá nhân bảo mật để đánh giá mức độ tương thích công việc và tối ưu CV. Vui lòng đăng nhập để xem và cập nhật hồ sơ của bạn.
@@ -381,7 +381,7 @@ export const ProfileEditor: React.FC = () => {
         <div className="card">
           <h2 style={{ fontSize: '1.1rem', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
             <UserCheck size={18} color="var(--primary)" />
-            <span>1. Tóm tắt giới thiệu bản thân (Summary)</span>
+            <span>1. Tóm tắt giới thiệu bản thân</span>
           </h2>
           <textarea
             className="form-textarea"
@@ -396,7 +396,7 @@ export const ProfileEditor: React.FC = () => {
         <div className="card">
           <h2 style={{ fontSize: '1.1rem', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
             <Briefcase size={18} color="var(--info)" />
-            <span>2. Vị trí công việc mục tiêu (Target Roles)</span>
+            <span>2. Vị trí công việc mục tiêu</span>
           </h2>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
@@ -435,7 +435,7 @@ export const ProfileEditor: React.FC = () => {
         <div className="card">
           <h2 style={{ fontSize: '1.1rem', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
             <Code size={18} color="var(--hitl-accent)" />
-            <span>3. Kỹ năng chuyên môn (Skills & Proficiency)</span>
+            <span>3. Kỹ năng chuyên môn</span>
           </h2>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 18 }}>
@@ -502,7 +502,7 @@ export const ProfileEditor: React.FC = () => {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
             <h2 style={{ fontSize: '1.1rem', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
               <Briefcase size={18} color="var(--warning)" />
-              <span>4. Kinh nghiệm làm việc (Work Experiences)</span>
+              <span>4. Kinh nghiệm làm việc</span>
             </h2>
             <button
               className="btn btn-secondary btn-sm"
@@ -775,7 +775,7 @@ export const ProfileEditor: React.FC = () => {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
             <h2 style={{ fontSize: '1.1rem', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
               <GraduationCap size={18} color="var(--info)" />
-              <span>5. Học vấn (Educations)</span>
+              <span>5. Học vấn & bằng cấp</span>
             </h2>
             <button
               className="btn btn-secondary btn-sm"

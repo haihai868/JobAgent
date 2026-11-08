@@ -53,7 +53,7 @@ Rules:
 """
 
 HELP_MESSAGE = """\
-### ⚡ Danh mục Lệnh Tắt Nhanh (Slash Commands)
+### ⚡ Danh mục lệnh nhanh
 
 Bạn có thể sử dụng các lệnh tắt sau để thao tác trực tiếp và chính xác:
 - `/search <từ khóa / tiêu chí>`: Tìm kiếm việc làm nhanh (vd: `/search Python Hanoi`, `/search remote React`).

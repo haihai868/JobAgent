@@ -1,7 +1,7 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
-import { Search, Sun, Moon, Sparkles, Bell, LogIn, UserPlus, LogOut } from 'lucide-react';
+import { Search, Sun, Moon, Compass, Bell, LogIn, UserPlus, LogOut } from 'lucide-react';
 import { NotificationDropdown } from '../notifications/NotificationDropdown';
 
 export const Header: React.FC = () => {
@@ -65,12 +65,13 @@ export const Header: React.FC = () => {
       <div className="header-actions">
         {/* Quick AI Trigger Button */}
         <button
-          className="btn btn-hitl btn-sm"
+          className="btn btn-secondary btn-sm"
           onClick={() => setIsAIDrawerOpen(!isAIDrawerOpen)}
-          title="Mở Trợ lý Nghề nghiệp AI"
+          title="Mở chatbot AI"
+          style={{ display: 'flex', alignItems: 'center', gap: 6 }}
         >
-          <Sparkles size={16} />
-          <span>Hỏi AI</span>
+          <Compass size={15} color="var(--primary)" />
+          <span>Chatbot AI</span>
         </button>
 
         {/* Theme Toggle Button */}

@@ -6,7 +6,8 @@ import {
   UserCheck,
   Bookmark,
   Briefcase,
-  Sparkles,
+  Compass,
+  Search,
   UploadCloud,
   ArrowRight,
   CheckCircle,
@@ -48,29 +49,30 @@ export const DashboardHome: React.FC = () => {
       {/* Hero Greeting Section */}
       <div
         style={{
-          background: 'linear-gradient(135deg, rgba(99, 102, 241, 0.15) 0%, rgba(139, 92, 246, 0.1) 100%)',
-          border: '1px solid rgba(99, 102, 241, 0.25)',
+          background: 'var(--bg-surface)',
+          border: '1px solid var(--border-color)',
           borderRadius: 'var(--radius-xl)',
-          padding: '32px 36px',
+          padding: '28px 32px',
           marginBottom: 32,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
           position: 'relative',
           overflow: 'hidden',
+          boxShadow: 'var(--shadow-sm)',
         }}
       >
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-            <span className="badge badge-hitl">AI Career Intelligence</span>
-            <span style={{ fontSize: '0.8rem', color: 'var(--text-dim)' }}>Trợ lý AI đã sẵn sàng hỗ trợ</span>
+            <span className="badge badge-primary">Tìm việc thông minh</span>
+            <span style={{ fontSize: '0.8rem', color: 'var(--text-dim)' }}>Sẵn sàng hỗ trợ bạn</span>
           </div>
-          <h1 style={{ fontSize: '1.85rem', marginBottom: 10, color: 'var(--text-main)' }}>
-            Chào mừng {user?.full_name ? `trở lại, ${user.full_name}` : 'bạn đến với JobAgent AI'}! 👋
+          <h1 style={{ fontSize: '1.75rem', marginBottom: 8, color: 'var(--text-main)', letterSpacing: '-0.02em' }}>
+            Chào mừng {user?.full_name ? `trở lại, ${user.full_name}` : 'bạn đến với JobAgent'}! 👋
           </h1>
-          <p style={{ color: 'var(--text-muted)', maxWidth: 640, fontSize: '0.95rem' }}>
-            Hệ thống hỗ trợ tìm kiếm cơ hội việc làm thông minh,
-            đánh giá độ phù hợp (Fit Score), phân tích lỗ hổng kỹ năng (Skill Gap) và tự động may đo CV chuẩn ATS.
+          <p style={{ color: 'var(--text-muted)', maxWidth: 640, fontSize: '0.92rem', lineHeight: 1.5 }}>
+            Nền tảng hỗ trợ tìm kiếm cơ hội việc làm thông minh,
+            đánh giá độ phù hợp (Fit Score), phân tích lỗ hổng kỹ năng (Skill Gap) và may đo CV chuẩn ATS.
           </p>
         </div>
 
@@ -84,9 +86,9 @@ export const DashboardHome: React.FC = () => {
             <UploadCloud size={18} />
             <span>Tải lên CV mới</span>
           </button>
-          <button className="btn btn-hitl" onClick={() => openAIDrawerWithPrompt('Tìm việc làm phù hợp với hồ sơ của tôi')}>
-            <Sparkles size={18} />
-            <span>Nhờ AI tìm việc phù hợp</span>
+          <button className="btn btn-secondary" onClick={() => openAIDrawerWithPrompt('Tìm việc làm phù hợp với hồ sơ của tôi')} style={{ borderColor: 'var(--primary)', color: 'var(--primary)' }}>
+            <Compass size={18} />
+            <span>Tìm việc phù hợp với AI</span>
           </button>
         </div>
       </div>
@@ -252,8 +254,8 @@ export const DashboardHome: React.FC = () => {
                       className="btn btn-secondary btn-sm"
                       onClick={() => openAIDrawerWithPrompt(`Đánh giá độ phù hợp của tôi với công việc #${idx + 1} (${job.title} tại ${job.company})`)}
                     >
-                      <Sparkles size={14} color="var(--hitl-accent)" />
-                      <span>Đánh giá Fit với AI</span>
+                      <Compass size={14} color="var(--primary)" />
+                      <span>Đánh giá Fit</span>
                     </button>
                     <button
                       className={`btn btn-sm ${job.is_saved ? 'btn-primary' : 'btn-secondary'}`}
@@ -274,7 +276,7 @@ export const DashboardHome: React.FC = () => {
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
             <h2 style={{ fontSize: '1.15rem', display: 'flex', alignItems: 'center', gap: 8 }}>
               <UserCheck size={20} color="var(--success)" />
-              <span>Tóm tắt Hồ sơ Năng lực (Profile)</span>
+              <span>Tóm tắt hồ sơ năng lực</span>
             </h2>
             {isAuthenticated && (
               <button className="btn btn-outline btn-sm" onClick={() => setActiveTab('profile')}>
@@ -310,7 +312,7 @@ export const DashboardHome: React.FC = () => {
                 <UserCheck size={28} />
               </div>
               <h3 style={{ fontSize: '1.1rem', color: 'var(--text-main)', margin: 0 }}>
-                Hồ sơ Ứng viên Cá nhân
+                Hồ sơ ứng viên cá nhân
               </h3>
               <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', lineHeight: 1.6, maxWidth: 340, margin: 0 }}>
                 Thông tin hồ sơ, kỹ năng chuyên môn và đánh giá độ phù hợp được bảo mật cho từng ứng viên. Vui lòng đăng nhập để xem hoặc tải lên CV để khởi tạo.
@@ -412,7 +414,7 @@ export const DashboardHome: React.FC = () => {
                   }}
                   disabled={!profile || (!profile.target_roles?.length && !profile.skills?.length)}
                 >
-                  <Sparkles size={14} color="var(--primary)" />
+                  <Search size={14} />
                   <span>Tìm kiếm ngay</span>
                 </button>
               </div>
