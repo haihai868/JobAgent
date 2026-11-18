@@ -26,12 +26,33 @@ class Settings(BaseSettings):
     JOB_PROVIDER_API_KEY: str = ""
     JOB_PROVIDER_BASE_URL: str = "https://jsearch.p.rapidapi.com"
 
-    # LLM Settings
-    LLM_PROVIDER: str = "mock"
+    # Lightcast Open Skills Free API Configuration (Optional for Live Sync)
+    LIGHTCAST_CLIENT_ID: str = ""
+    LIGHTCAST_CLIENT_SECRET: str = ""
+    LIGHTCAST_AUTH_URL: str = "https://auth.emsicloud.com/connect/token"
+    LIGHTCAST_API_BASE_URL: str = "https://emsiservices.com/skills/versions/latest"
+
+    # LLM Provider Configuration (gemini, openai, openrouter, anthropic, groq, mistral, mock)
+    LLM_PROVIDER: str = "gemini"
+    LLM_MODEL: str = ""
+    LLM_TEMPERATURE: float = 0.1
+    LLM_TIMEOUT: int = 60
+    LLM_MAX_RETRIES: int = 3
+
+    # Provider API Keys & Base URLs
     GEMINI_API_KEY: str = ""
+    OPENAI_API_KEY: str = ""
+    OPENAI_BASE_URL: str = ""
+    OPENROUTER_API_KEY: str = ""
+    OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
+    ANTHROPIC_API_KEY: str = ""
+    GROQ_API_KEY: str = ""
+    GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
+    MISTRAL_API_KEY: str = ""
+    MISTRAL_BASE_URL: str = "https://api.mistral.ai/v1"
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=str(Path(__file__).resolve().parent.parent.parent / ".env"),
         env_file_encoding="utf-8",
         extra="ignore"
     )

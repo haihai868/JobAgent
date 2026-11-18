@@ -43,6 +43,30 @@ class JobSearchResponse(BaseModel):
     total_pages: int
 
 
+class CompactJobItem(BaseModel):
+    """Compact job representation specifically projected for LLM ToolMessage (Tier-1 Payload)."""
+    id: uuid.UUID
+    title: str
+    company: str
+    location: Optional[str] = None
+    employment_type: Optional[str] = None
+    is_remote: bool = False
+    salary_range: Optional[str] = None
+    required_skills: List[str] = Field(default_factory=list)
+    description_snippet: Optional[str] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CompactJobSearchResponse(BaseModel):
+    """Compact search response container for Agent Tool."""
+    items: List[CompactJobItem]
+    total_items: int
+    page: int
+    page_size: int
+    total_pages: int
+
+
 class JobDetailResponse(BaseModel):
     id: uuid.UUID
     title: str

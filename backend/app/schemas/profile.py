@@ -38,10 +38,16 @@ class EducationItem(BaseModel):
 class SkillItem(BaseModel):
     model_config = ConfigDict(extra="allow")
 
-    name: str = Field(..., description="Skill name (e.g. Python, Docker)")
+    name: str = Field(..., description="Original skill display name (e.g. React.js, K8s)")
+    canonical_name: Optional[str] = Field(None, description="Normalized canonical name (e.g. react, kubernetes)")
+    taxonomy_id: Optional[str] = Field(None, description="Lightcast Open Skill ID (e.g. KS1200364C9C1544)")
+    category_id: Optional[str] = Field(None, description="Hierarchical category ID (e.g. frontend_frameworks)")
+    category_title: Optional[str] = Field(None, description="Human-readable category title")
+    is_hot_tech: bool = Field(False, description="Flag indicating high market demand technology")
     category: Optional[str] = Field("technical", description="technical / soft")
     level: Optional[str] = Field(None, description="junior / intermediate / senior / basic")
     years: Optional[Union[int, float, str]] = None
+    source: Optional[str] = Field("LIGHTCAST_OPEN", description="LIGHTCAST_OPEN | COMMUNITY | AI_EXTRACTED")
 
 
 class ExperienceItem(BaseModel):

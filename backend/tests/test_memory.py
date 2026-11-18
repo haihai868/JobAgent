@@ -263,8 +263,15 @@ def test_clear_preserves_long_term_while_clear_all_resets_both():
 
 
 def test_agent_memory_api_endpoints(client):
-    """Verify GET, POST, and DELETE /api/v1/agent/memory endpoints."""
-    # 1. Update preferences via API
+    """Verify GET, POST, and DELETE /api/v1/agent/memory endpoints with auth and guest access."""
+    # 0. Register and login a test user
+    reg_payload = {"email": "memory_user@example.com", "password": "Password123!", "full_name": "Memory User"}
+    client.post("/api/v1/auth/register", json=reg_payload)
+    login_res = client.post("/api/v1/auth/login", json={"email": "memory_user@example.com", "password": "Password123!"})
+    token = login_res.json()["access_token"]
+    auth_headers = {"Authorization": f"Bearer {token}"}
+
+    # 1. Update preferences via API (Authenticated)
     payload = {
         "target_roles": ["Senior Backend Engineer"],
         "preferred_skills": ["Golang", "Kubernetes"],
@@ -272,13 +279,13 @@ def test_agent_memory_api_endpoints(client):
         "workplace_type": "Hybrid",
         "min_salary": 35000000,
     }
-    post_res = client.post("/api/v1/agent/memory/preferences", json=payload)
+    post_res = client.post("/api/v1/agent/memory/preferences", json=payload, headers=auth_headers)
     assert post_res.status_code == 200
     assert post_res.json()["preferences"]["workplace_type"] == "Hybrid"
     assert "Golang" in post_res.json()["preferences"]["preferred_skills"]
 
-    # 2. Get memory state
-    get_res = client.get("/api/v1/agent/memory")
+    # 2. Get memory state (Authenticated)
+    get_res = client.get("/api/v1/agent/memory", headers=auth_headers)
     assert get_res.status_code == 200
     data = get_res.json()
     assert "short_term" in data
@@ -286,12 +293,20 @@ def test_agent_memory_api_endpoints(client):
     assert data["long_term"]["preferences"]["min_salary"] == 35000000
     assert data["short_term"]["window_size"] == 6
 
-    # 3. Clear memory
-    del_res = client.delete("/api/v1/agent/memory?scope=long_term")
+    # 3. Get memory state for unauthenticated Guest -> Long-term memory is empty
+    guest_res = client.get("/api/v1/agent/memory")
+    assert guest_res.status_code == 200
+    guest_data = guest_res.json()
+    assert guest_data["user_id"] is None
+    assert guest_data["long_term"]["preferences"] == {}
+    assert guest_data["long_term"]["episodic_events"] == []
+
+    # 4. Clear memory (Authenticated)
+    del_res = client.delete("/api/v1/agent/memory?scope=long_term", headers=auth_headers)
     assert del_res.status_code == 200
 
-    # 4. Verify cleared
-    get_res2 = client.get("/api/v1/agent/memory")
+    # 5. Verify cleared for user
+    get_res2 = client.get("/api/v1/agent/memory", headers=auth_headers)
     assert get_res2.status_code == 200
     assert get_res2.json()["long_term"]["preferences"] == {}
 

@@ -64,15 +64,19 @@ def extract_search_ctx(messages: list[Any]) -> Optional[SearchContext]:
 
     if last_tool_call_args is not None:
         result_job_ids: list[str] = []
+        items: list[dict] = []
         if isinstance(last_tool_result, dict):
-            items = last_tool_result.get("items", [])
-            result_job_ids = [str(item.get("id")) for item in items if isinstance(item, dict) and "id" in item]
+            raw_items = last_tool_result.get("items", [])
+            if isinstance(raw_items, list):
+                items = raw_items
+                result_job_ids = [str(item.get("id")) for item in items if isinstance(item, dict) and "id" in item]
 
         is_profile = bool(last_tool_call_args.get("use_candidate_profile", False))
         return SearchContext(
             criteria=last_tool_call_args,
             result_job_ids=result_job_ids,
             source="cv" if is_profile else "user",
+            items=items,
         )
 
     return None
@@ -160,16 +164,21 @@ def job_search_node(state: AgentState, config: RunnableConfig) -> Command:
 
         content = _extract_text_content(last.content)
 
+        # Direct Worker-to-Responder Fast Edge:
+        # Route directly to responder for single-intent queries to eliminate redundant supervisor loop.
+        goto = "supervisor" if state.get("is_multi_intent") else "responder"
+
         return Command(
-            goto="supervisor",
+            goto=goto,
             update={
                 "messages": [AIMessage(content=content, name="job_search")],
                 "search_ctx": search_ctx,
                 "hops": state.get("hops", 0) + 1,
+                "next": "FINISH" if goto == "responder" else "supervisor",
             },
         )
     except Exception as e:
         return Command(
-            goto="supervisor",
+            goto="responder",
             update={"error": f"job_search: {e}"}
         )

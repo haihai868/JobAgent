@@ -8,4 +8,5 @@ docs/
 .vscode/
 *.log
 .pytest_cache/
+.agents/
 .agents/skills

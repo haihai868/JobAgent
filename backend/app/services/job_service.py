@@ -1,8 +1,8 @@
 import uuid
 import math
 from datetime import datetime, timezone
-from typing import List, Optional
-from sqlalchemy import func
+from typing import List, Optional, Union
+from sqlalchemy import func, String
 
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, and_
@@ -10,19 +10,65 @@ from fastapi import HTTPException, status
 from app.models.job import Job
 from app.models.saved_job import SavedJob
 from app.models.profile import CandidateProfile
-from app.schemas.job import JobSearchRequest, JobSearchResponse, JobItemResponse, JobDetailResponse
+from app.services.taxonomy_service import TaxonomyService, clean_lookup_key
+from app.schemas.job import (
+    JobSearchRequest,
+    JobSearchResponse,
+    JobItemResponse,
+    JobDetailResponse,
+    CompactJobItem,
+    CompactJobSearchResponse,
+)
 from app.schemas.saved_job import SavedJobResponse, SavedJobListResponse, SaveJobActionResponse
 
 
 class JobService:
+    @staticmethod
+    def _build_canonical_skills_clause(db: Session, canonical_skills: List[str]):
+        """Build a Single-SQL JSON/JSONB predicate matching canonical skill names."""
+        dialect_name = db.bind.dialect.name if db.bind else "sqlite"
+        if dialect_name == "postgresql":
+            from sqlalchemy.dialects.postgresql import array
+            return Job.canonical_skills.op("?|")(array(canonical_skills))
+        return or_(
+            *[
+                func.cast(Job.canonical_skills, String).ilike(f'%"{c_skill}"%')
+                for c_skill in canonical_skills
+            ]
+        )
+
+    @classmethod
+    def _backfill_jobs_taxonomy_if_needed(cls, db: Session) -> None:
+        """Populate canonical_skills and role_id on any existing jobs missing taxonomy fields."""
+        jobs_to_update = db.query(Job).all()
+        updated = False
+        for job in jobs_to_update:
+            if not job.canonical_skills or job.role_id is None:
+                role_id, canon_skills = TaxonomyService.compute_job_taxonomy_fields(
+                    db=db,
+                    title=job.title,
+                    required_skills=job.required_skills,
+                    preferred_skills=job.preferred_skills,
+                )
+                if not job.canonical_skills:
+                    job.canonical_skills = canon_skills
+                    updated = True
+                if job.role_id is None and role_id is not None:
+                    job.role_id = role_id
+                    updated = True
+        if updated:
+            db.commit()
+
     @classmethod
     def _seed_initial_jobs_if_empty(cls, db: Session) -> None:
-        """Seed initial sample jobs if the jobs table is empty to allow immediate testing."""
+        """Seed initial sample jobs if the jobs table is empty and ensure taxonomy metadata."""
+        TaxonomyService.ensure_initialized(db)
         if db.query(Job).count() > 0:
+            cls._backfill_jobs_taxonomy_if_needed(db)
             return
 
-        sample_jobs = [
-            Job(
+        raw_samples = [
+            dict(
                 source="JSearch",
                 external_id="ext_001",
                 title="Junior Python/FastAPI Developer",
@@ -35,9 +81,9 @@ class JobService:
                 preferred_skills=["Docker", "Git", "Redis"],
                 experience_requirements={"min_years": 1, "level": "junior"},
                 url="https://example.com/jobs/junior-python-fastapi",
-                published_at=datetime.now(timezone.utc)
+                published_at=datetime.now(timezone.utc),
             ),
-            Job(
+            dict(
                 source="JSearch",
                 external_id="ext_002",
                 title="Frontend Developer (React / Next.js)",
@@ -50,9 +96,9 @@ class JobService:
                 preferred_skills=["TailwindCSS", "Redux"],
                 experience_requirements={"min_years": 1, "level": "junior"},
                 url="https://example.com/jobs/frontend-react-remote",
-                published_at=datetime.now(timezone.utc)
+                published_at=datetime.now(timezone.utc),
             ),
-            Job(
+            dict(
                 source="JSearch",
                 external_id="ext_003",
                 title="Machine Learning Engineer Intern",
@@ -65,9 +111,9 @@ class JobService:
                 preferred_skills=["Docker", "Linux"],
                 experience_requirements={"min_years": 0, "level": "intern"},
                 url="https://example.com/jobs/ml-intern-hanoi",
-                published_at=datetime.now(timezone.utc)
+                published_at=datetime.now(timezone.utc),
             ),
-            Job(
+            dict(
                 source="JSearch",
                 external_id="ext_004",
                 title="Backend Node.js / Express Engineer",
@@ -75,14 +121,25 @@ class JobService:
                 location="Da Nang",
                 employment_type="Full-time",
                 is_remote=False,
-                description="Develop digital payment systems using Node.js, Express, MongoDB, and PostgreSQL.",
+                description="Develop digital payment systems using Node.js, Express, MongoDB, PostgreSQL, and Kubernetes.",
                 required_skills=["Node.js", "Express", "PostgreSQL", "REST API"],
-                preferred_skills=["Docker", "AWS"],
+                preferred_skills=["Docker", "AWS", "Kubernetes"],
                 experience_requirements={"min_years": 1, "level": "junior"},
                 url="https://example.com/jobs/backend-nodejs-danang",
-                published_at=datetime.now(timezone.utc)
+                published_at=datetime.now(timezone.utc),
             ),
         ]
+
+        sample_jobs: List[Job] = []
+        for s in raw_samples:
+            role_id, canon_skills = TaxonomyService.compute_job_taxonomy_fields(
+                db=db,
+                title=s["title"],
+                required_skills=s["required_skills"],
+                preferred_skills=s["preferred_skills"],
+            )
+            sample_jobs.append(Job(**s, role_id=role_id, canonical_skills=canon_skills))
+
         db.add_all(sample_jobs)
         db.commit()
 
@@ -91,11 +148,13 @@ class JobService:
         cls,
         db: Session,
         user_id: uuid.UUID,
-        request: JobSearchRequest
-    ) -> JobSearchResponse:
+        request: JobSearchRequest,
+        compact: bool = False,
+    ) -> Union[JobSearchResponse, CompactJobSearchResponse]:
         """
         Search jobs based on criteria or criteria derived from Candidate Profile.
         Supports pagination and checks the is_saved status for each job.
+        When compact=True, applies Tier-1 Field Projection for Agent LLM ToolMessage.
         """
         # Ensure sample data exists for testing
         cls._seed_initial_jobs_if_empty(db)
@@ -128,17 +187,44 @@ class JobService:
         # - System queries directly from `jobs` table (normalized and cached in database).
         # ==============================================================================
 
-        # 2. Build filtering query for jobs table
+        # 2. Pre-parse search criteria via O(1) In-Memory Taxonomy Cache & execute Single-SQL
+        parsed = TaxonomyService.parse_search_criteria(
+            db=db,
+            target_role=target_role,
+            raw_skills=skills_filter,
+        )
+
         query = db.query(Job)
 
-        if target_role:
+        role_clause = None
+        if target_role and target_role.strip():
+            raw_clean = clean_lookup_key(target_role)
             search_term = f"%{target_role.strip()}%"
-            query = query.filter(
-                or_(
-                    Job.title.ilike(search_term),
-                    Job.description.ilike(search_term)
+            role_conditions = [Job.title.ilike(search_term)]
+            # Avoid substring false positives (e.g. 'java' matching 'JavaScript' in prose)
+            if raw_clean not in {"java", "go", "c", "r", "js", "ts", "py"}:
+                role_conditions.append(Job.description.ilike(search_term))
+            if parsed.resolved_role_id:
+                role_conditions.append(Job.role_id == parsed.resolved_role_id)
+            if parsed.inferred_canonical_skills:
+                role_conditions.append(
+                    cls._build_canonical_skills_clause(db, parsed.inferred_canonical_skills)
                 )
-            )
+            role_clause = or_(*role_conditions)
+
+        explicit_skills_clause = None
+        if parsed.explicit_canonical_skills:
+            explicit_skills_clause = cls._build_canonical_skills_clause(db, parsed.explicit_canonical_skills)
+
+        if role_clause is not None and explicit_skills_clause is not None:
+            if request.skills:
+                query = query.filter(role_clause, explicit_skills_clause)
+            else:
+                query = query.filter(or_(role_clause, explicit_skills_clause))
+        elif role_clause is not None:
+            query = query.filter(role_clause)
+        elif explicit_skills_clause is not None:
+            query = query.filter(explicit_skills_clause)
 
         if request.location:
             loc_term = f"%{request.location.strip()}%"
@@ -146,9 +232,6 @@ class JobService:
 
         if request.experience_level:
             query = query.filter(Job.experience_requirements.ilike(f"%{request.experience_level.strip()}%"))
-        
-        if request.skills:
-            pass
 
         if request.employment_type:
             query = query.filter(Job.employment_type.ilike(f"%{request.employment_type.strip()}%"))
@@ -157,11 +240,38 @@ class JobService:
             query = query.filter(Job.is_remote == request.remote)
 
         total_items = query.count()
-        total_pages = math.ceil(total_items / request.page_size) if total_items > 0 else 1
+        effective_page_size = min(request.page_size, 5) if compact else request.page_size
+        total_pages = math.ceil(total_items / effective_page_size) if total_items > 0 else 1
 
         # Pagination
-        offset = (request.page - 1) * request.page_size
-        jobs = query.order_by(Job.created_at.desc()).offset(offset).limit(request.page_size).all()
+        offset = (request.page - 1) * effective_page_size
+        jobs = query.order_by(Job.created_at.desc()).offset(offset).limit(effective_page_size).all()
+
+        if compact:
+            # Tier-1 Compact Field Projection for Agent ToolMessage
+            compact_items = []
+            for job in jobs:
+                snippet = (job.description[:150] + "...") if job.description and len(job.description) > 150 else job.description
+                compact_items.append(
+                    CompactJobItem(
+                        id=job.id,
+                        title=job.title,
+                        company=job.company,
+                        location=job.location,
+                        employment_type=job.employment_type,
+                        is_remote=job.is_remote,
+                        salary_range=None,
+                        required_skills=(job.required_skills or [])[:5],
+                        description_snippet=snippet,
+                    )
+                )
+            return CompactJobSearchResponse(
+                items=compact_items,
+                total_items=total_items,
+                page=request.page,
+                page_size=effective_page_size,
+                total_pages=total_pages,
+            )
 
         # 3. Retrieve list of job_ids saved by this user to set is_saved flag for each job in search result
         saved_job_ids = set(
@@ -172,7 +282,7 @@ class JobService:
         )
         saved_job_ids = {row[0] for row in saved_job_ids}
 
-        # 4. Map to response schema
+        # 4. Map to response schema (Full Tier-2 schema for Web UI)
         items = []
         for job in jobs:
             snippet = (job.description[:180] + "...") if job.description and len(job.description) > 180 else job.description
@@ -198,7 +308,7 @@ class JobService:
             items=items,
             total_items=total_items,
             page=request.page,
-            page_size=request.page_size,
+            page_size=effective_page_size,
             total_pages=total_pages
         )
 

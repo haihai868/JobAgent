@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
 from app.models.profile import CandidateProfile
 from app.schemas.profile import CandidateProfileUpdate
+from app.services.taxonomy_service import TaxonomyService
 
 
 class ProfileService:
@@ -38,6 +39,13 @@ class ProfileService:
 
         # Update provided fields (ignore None so existing data is preserved)
         data_dict = update_data.model_dump(exclude_none=True)
+        if "skills" in data_dict and isinstance(data_dict["skills"], list):
+            data_dict["skills"] = TaxonomyService.normalize_skill_items(
+                db=db,
+                raw_skills=data_dict["skills"],
+                allow_ai_learning=True,
+            )
+
         for field, value in data_dict.items():
             setattr(profile, field, value)
 

@@ -29,6 +29,10 @@ class Job(Base):
     preferred_skills = Column(JsonType, default=list, nullable=False)
     experience_requirements = Column(JsonType, default=dict, nullable=False)
 
+    # Pre-normalized Open AI/IT Taxonomy fields for Single-SQL search
+    role_id = Column(String(100), nullable=True, index=True)
+    canonical_skills = Column(JsonType, default=list, nullable=False)
+
     url = Column(String(1024), nullable=True)
     published_at = Column(DateTime(timezone=True), nullable=True)
     retrieved_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)

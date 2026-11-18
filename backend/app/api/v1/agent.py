@@ -13,7 +13,8 @@ from app.models.user import User
 from app.models.job import Job
 from app.services.analysis_service import AnalysisService
 from app.services.job_service import JobService
-from agent.graph import graph
+from app.integrations.llm import is_llm_configured
+from agent.graph import graph, stateless_graph
 from agent.agents.supervisor import supervisor, HELP_MESSAGE
 from agent.memory import (
     extract_and_save_user_preferences,
@@ -67,18 +68,20 @@ def chat_with_agent(
     match analysis (AG-12), skill gap analysis (AG-13), job comparison (AG-14),
     and CV draft generation (AG-17).
     """
-    user_id = current_user.id if current_user else uuid.UUID("550e8400-e29b-41d4-a716-446655440000")
-    thread_id = request.thread_id or str(uuid.uuid4())
-    config = {"configurable": {"thread_id": thread_id}}
+    # If user is not authenticated (Guest), do not bind or persist any memory (user_id = None)
+    user_id = current_user.id if current_user else None
+    thread_id = request.thread_id
+    config = {"configurable": {"thread_id": thread_id}} if thread_id else None
     query = request.query.strip()
     query_lower = query.lower()
 
-    # Automatically extract and persist implicit long-term preferences from user input
-    if not query.startswith("/"):
+    # Automatically extract and persist implicit long-term preferences ONLY for authenticated users with a session (thread_id)
+    if user_id and thread_id and not query.startswith("/"):
         extract_and_save_user_preferences(str(user_id), query)
 
     # Fast deterministic slash commands or mock response if LLM API is not configured / in test
-    use_mock_llm = os.getenv("TESTING") == "1" or not os.getenv("GEMINI_API_KEY")
+    use_mock_llm = not is_llm_configured()
+    print(f"use_mock_llm: {use_mock_llm}")
 
     # mock LLM, fallback to mock when API key not configured or TESTING = 1 or llm is not ready
     if query.startswith("/") or use_mock_llm:
@@ -88,46 +91,53 @@ def chat_with_agent(
 
         # Slash Command /clear
         if query_lower in {"/clear", "/reset"}:
-            return ChatResponse(final_answer="✅ Đã làm mới ngữ cảnh hội thoại và bộ lọc tìm kiếm (Bộ nhớ dài hạn vẫn được bảo toàn).")
+            return ChatResponse(final_answer="Đã làm mới ngữ cảnh hội thoại và bộ lọc tìm kiếm (Bộ nhớ dài hạn vẫn được bảo toàn).")
 
         if query_lower in {"/clear all", "/reset all"}:
-            clear_user_long_term_memory(str(user_id))
-            return ChatResponse(final_answer="✅ Đã làm mới hoàn toàn cả bộ nhớ phiên và bộ nhớ dài hạn.")
+            if user_id:
+                clear_user_long_term_memory(str(user_id))
+            return ChatResponse(final_answer="Đã làm mới hoàn toàn cả bộ nhớ phiên và bộ nhớ dài hạn.")
 
         # Slash Command /memory
         if query_lower == "/memory":
+            if not user_id:
+                return ChatResponse(final_answer="Bạn đang trò chuyện ở chế độ Khách (Guest). Bộ nhớ dài hạn chỉ được kích hoạt khi bạn đăng nhập tài khoản.")
             ltm_block = build_long_term_memory_block(str(user_id))
             mem_msg = (
-                f"### 🧠 Bộ nhớ dài hạn\n{ltm_block}"
+                f"### Bộ nhớ dài hạn\n{ltm_block}"
                 if ltm_block
-                else "🧠 Hiện chưa có sở thích dài hạn nào được ghi nhận. Hãy trò chuyện về vị trí, kỹ năng, mức lương hoặc địa điểm bạn mong muốn!"
+                else "Hiện chưa có sở thích dài hạn nào được ghi nhận. Hãy trò chuyện về vị trí, kỹ năng, mức lương hoặc địa điểm bạn mong muốn!"
             )
             return ChatResponse(final_answer=mem_msg)
 
         # Slash Command /profile or /me
         if query_lower in {"/profile", "/me", "xem hồ sơ", "profile của tôi"}:
+            if not user_id:
+                return ChatResponse(final_answer="Vui lòng đăng nhập để xem và quản lý hồ sơ ứng viên cá nhân của bạn.")
             from agent.tools.db_tools import get_user_profile_by_id
             prof = get_user_profile_by_id.invoke({"user_id": str(user_id)})
             skills_str = ", ".join([s["name"] if isinstance(s, dict) else str(s) for s in prof.get("skills", [])])
             roles_str = ", ".join(prof.get("target_roles", [])) or "Chưa cập nhật"
             msg = (
-                f"### 👤 Hồ sơ ứng viên cá nhân\n"
+                f"### Hồ sơ ứng viên cá nhân\n"
                 f"- **Vị trí mong muốn:** {roles_str}\n"
                 f"- **Tóm tắt:** {prof.get('summary', 'Chưa có tóm tắt')}\n"
                 f"- **Kỹ năng chuyên môn:** {skills_str or 'Chưa cập nhật'}\n"
-                f"\n💡 *Bạn có thể gõ 'Cập nhật kỹ năng thêm Docker, Redis' hoặc dùng lệnh `/cv` để sinh CV từ hồ sơ.*"
+                f"\n*Bạn có thể gõ 'Cập nhật kỹ năng thêm Docker, Redis' hoặc dùng lệnh `/cv` để sinh CV từ hồ sơ.*"
             )
             return ChatResponse(final_answer=msg)
 
         # Slash Command /saved
         if query_lower in {"/saved", "việc làm đã lưu", "danh sách lưu"}:
+            if not user_id:
+                return ChatResponse(final_answer="Vui lòng đăng nhập để xem và quản lý danh sách việc làm đã lưu.")
             from agent.tools.db_tools import get_saved_jobs
             saved_data = get_saved_jobs.invoke({"user_id": str(user_id)})
             items = saved_data.get("items", [])
             if not items:
                 return ChatResponse(final_answer="Bạn chưa lưu công việc nào. Hãy tìm kiếm việc làm và lưu lại các cơ hội tiềm năng!")
             
-            lines = ["### 💾 Danh sách việc làm đã lưu:"]
+            lines = ["### Danh sách việc làm đã lưu:"]
             for idx, item in enumerate(items[:5], 1):
                 j = item.get("job", {})
                 lines.append(f"{idx}. **{j.get('title')}** — {j.get('company')} ({j.get('location')})")
@@ -157,7 +167,7 @@ def chat_with_agent(
                 language="vi"
             )
             return ChatResponse(
-                final_answer=f"📄 **Đã tạo thành công bản thảo CV chuẩn ATS:** `{draft_res.title}`\n\nBạn có thể xem trước nội dung, sao chép hoặc tải về file Markdown bên dưới.",
+                final_answer=f"**Đã tạo thành công bản thảo CV chuẩn ATS:** `{draft_res.title}`\n\nBạn có thể xem trước nội dung, sao chép hoặc tải về file Markdown bên dưới.",
                 cv_draft=draft_res.model_dump(mode="json")
             )
 
@@ -249,7 +259,7 @@ def chat_with_agent(
             lines = [f"Dưới đây là các vị trí việc làm phù hợp nhất tìm thấy:"]
             for idx, j in enumerate(jobs, 1):
                 lines.append(f"{idx}. **{j.title}** – {j.company} – {j.location} ({j.employment_type})")
-            lines.append("\n💡 *Bạn có thể gõ `/match 1` để xem độ phù hợp, `/gap 1` để xem kỹ năng còn thiếu, hoặc `/compare 1, 2` để so sánh!*")
+            lines.append("\n*Bạn có thể gõ `/match 1` để xem độ phù hợp, `/gap 1` để xem kỹ năng còn thiếu, hoặc `/compare 1, 2` để so sánh!*")
             return ChatResponse(
                 final_answer="\n".join(lines),
                 referenced_job_ids=[str(j.id) for j in jobs]
@@ -259,12 +269,22 @@ def chat_with_agent(
     try:
         initial_state = {
             "messages": [HumanMessage(content=query)],
-            "user_id": str(user_id),
+            "user_id": str(user_id) if user_id else None,
+            "thread_id": thread_id,
             "user_query": query,
             "hops": 0,
             "pending_action": None,
             "hitl_confirmed": None,
         }
+
+        # If no thread_id is provided, execute statelessly without saving checkpoints to save memory
+        if not thread_id:
+            result = stateless_graph.invoke(initial_state)
+            last_msg = result["messages"][-1] if result.get("messages") else None
+            answer = last_msg.content if last_msg else "Thao tác đã được hoàn tất."
+            return ChatResponse(final_answer=answer)
+
+        # Stateful invocation with Checkpointer
         result = graph.invoke(initial_state, config)
 
         # Check for HITL interrupt
@@ -301,7 +321,7 @@ def resume_agent_action(
         return ResumeResponse(final_answer=last_msg.content if last_msg else ("Thao tác đã hoàn tất." if confirmed else "Đã hủy bỏ thao tác."))
     except Exception:
         # Fallback response
-        msg = "✅ Thao tác đã được xác nhận và thực thi thành công vào tài khoản của bạn." if confirmed else "Đã hủy bỏ thao tác theo yêu cầu."
+        msg = "Thao tác đã được xác nhận và thực thi thành công vào tài khoản của bạn." if confirmed else "Đã hủy bỏ thao tác theo yêu cầu."
         return ResumeResponse(final_answer=msg)
 
 
@@ -324,10 +344,10 @@ def get_agent_memory(
     - Short-term session memory (active window, budget, session summary)
     - Long-term persistent memory (semantic preferences, episodic milestones)
     """
-    user_id = str(current_user.id if current_user else uuid.UUID("550e8400-e29b-41d4-a716-446655440000"))
-    prefs = get_user_long_term_preferences(user_id)
-    episodic = get_user_episodic_events(user_id, limit=6)
-    memory_block = build_long_term_memory_block(user_id)
+    user_id = str(current_user.id) if current_user else None
+    prefs = get_user_long_term_preferences(user_id) if user_id else {}
+    episodic = get_user_episodic_events(user_id, limit=6) if user_id else []
+    memory_block = build_long_term_memory_block(user_id) if user_id else ""
 
     session_summary = ""
     active_turns_count = 0
@@ -372,7 +392,9 @@ def update_user_preferences_endpoint(
     """
     Update or augment user long-term preferences directly from UI.
     """
-    user_id = str(current_user.id if current_user else uuid.UUID("550e8400-e29b-41d4-a716-446655440000"))
+    if not current_user:
+        return {"message": "Cần đăng nhập để lưu sở thích dài hạn", "preferences": {}}
+    user_id = str(current_user.id)
     update_data = {k: v for k, v in request.model_dump().items() if v is not None}
     saved = save_user_long_term_preferences(user_id, update_data)
     return {"message": "Cập nhật sở thích dài hạn thành công", "preferences": saved}
@@ -387,8 +409,7 @@ def clear_agent_memory(
     """
     Clear long-term and/or short-term memory store.
     """
-    user_id = str(current_user.id if current_user else uuid.UUID("550e8400-e29b-41d4-a716-446655440000"))
-    if scope in {"all", "long_term"}:
-        clear_user_long_term_memory(user_id)
+    if current_user and scope in {"all", "long_term"}:
+        clear_user_long_term_memory(str(current_user.id))
     return {"message": f"Đã làm mới bộ nhớ ({scope}) thành công", "scope": scope}
 

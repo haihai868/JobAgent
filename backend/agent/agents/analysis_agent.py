@@ -104,15 +104,20 @@ def analysis_node(state: AgentState, config: RunnableConfig) -> Command:
 
         content = _extract_text_content(last.content)
 
+        # Direct Worker-to-Responder Fast Edge:
+        # Route directly to responder for single-intent queries to eliminate redundant supervisor loop.
+        goto = "supervisor" if state.get("is_multi_intent") else "responder"
+
         return Command(
-            goto="supervisor",
+            goto=goto,
             update={
                 "messages": [AIMessage(content=content, name="analysis")],
                 "hops": state.get("hops", 0) + 1,
+                "next": "FINISH" if goto == "responder" else "supervisor",
             },
         )
     except Exception as e:
         return Command(
-            goto="supervisor",
+            goto="responder",
             update={"error": f"analysis: {e}"}
         )

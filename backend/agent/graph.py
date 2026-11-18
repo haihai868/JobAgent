@@ -35,7 +35,7 @@ builder = StateGraph(AgentState)
 
 # Register nodes
 builder.add_node("supervisor", supervisor)
-builder.add_node("job_search", job_search_node, retry_policy=RetryPolicy(max_attempts=3))
+builder.add_node("job_search", job_search_node, retry_policy=RetryPolicy(max_attempts=1))
 builder.add_node("write_db_agent", write_db_agent)
 builder.add_node("analysis", analysis_node)
 builder.add_node("clarify", clarify_node)
@@ -51,4 +51,8 @@ builder.add_edge("responder", END)
 conn = sqlite3.connect("chat_history.sqlite", check_same_thread=False)
 memory = SqliteSaver(conn)
 
+# Stateful graph: used when thread_id is provided to persist short-term session state
 graph = builder.compile(checkpointer=memory, store=long_term_store)
+
+# Stateless graph: used when thread_id is None (saves memory, no checkpoints created)
+stateless_graph = builder.compile(store=long_term_store)

@@ -27,7 +27,7 @@ from typing import List, Tuple, Optional, Dict, Any
 from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, SystemMessage
 from langgraph.store.memory import InMemoryStore
 
-from app.integrations.llm import model
+from app.integrations.llm import model, is_llm_configured
 
 # Default constants based on system specifications
 DEFAULT_WINDOW_SIZE = 6  # 3 full Human <-> Assistant dialogue turns
@@ -527,8 +527,8 @@ def summarize_conversation_turns(
 
     dialogue_text = "\n".join(lines)
 
-    # In testing or when API key is missing, use fast deterministic extractive summarization
-    if os.getenv("TESTING") == "1" or not os.getenv("GEMINI_API_KEY"):
+    # In testing or when LLM is not configured, use fast deterministic extractive summarization
+    if not is_llm_configured() or not model:
         summary_points = []
         if existing_summary and existing_summary.strip():
             summary_points.append(existing_summary.strip())

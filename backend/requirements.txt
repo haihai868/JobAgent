@@ -18,5 +18,9 @@ langchain
 langchain-core
 langchain-google-genai
 langchain-google-vertexai
+langchain-openai
+langchain-anthropic
+langchain-groq
+langchain-mistralai
 langgraph
 langgraph-checkpoint-sqlite

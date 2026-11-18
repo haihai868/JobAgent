@@ -1,9 +1,11 @@
 from app.schemas.profile import OutputProfile, EducationItem, SkillItem, ProjectItem, LanguageItem
 from app.models.profile import CandidateProfile
 from app.integrations.llm.llm import model
+from app.services.taxonomy_service import TaxonomyService
 
 import uuid
 from typing import Any, Optional
+from sqlalchemy.orm import Session
 from langchain.chat_models import BaseChatModel
 from langchain_core.prompts import PromptTemplate
 
@@ -33,6 +35,7 @@ class ProfileExtractionService:
     """Business service extract CV text to candidate profile."""
 
     def __init__(self, llm_provider: Any = None):
+        self.llm_provider = llm_provider
         if hasattr(llm_provider, "with_structured_output"):
             self.structured_llm = llm_provider.with_structured_output(OutputProfile)
         elif model and hasattr(model, "with_structured_output"):
@@ -40,7 +43,7 @@ class ProfileExtractionService:
         else:
             self.structured_llm = None
 
-    def extract(self, user_id: uuid.UUID, cv_text: str) -> CandidateProfile:
+    def extract(self, user_id: uuid.UUID, cv_text: str, db: Optional[Session] = None) -> CandidateProfile:
         try:
             if self.structured_llm and cv_text and len(cv_text.strip()) > 10:
                 result = self.structured_llm.invoke(prompt.format(cv_text=cv_text))
@@ -124,13 +127,20 @@ class ProfileExtractionService:
         #     )
 
         profile_data = result.model_dump()
+        raw_skills = profile_data.get("skills") or []
+        normalized_skills = TaxonomyService.normalize_skill_items(
+            db=db,
+            raw_skills=raw_skills,
+            allow_ai_learning=True,
+            llm_provider=self.llm_provider,
+        )
 
         new_profile = CandidateProfile(
             user_id=user_id,
             summary=profile_data["summary"],
             target_roles=profile_data["target_roles"] or [],
             educations=profile_data["educations"] or [],
-            skills=profile_data["skills"] or [],
+            skills=normalized_skills,
             experiences=profile_data["experiences"] or [],
             projects=profile_data["projects"] or [],
             certifications=profile_data["certifications"] or [],

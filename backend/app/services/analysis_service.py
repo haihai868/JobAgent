@@ -8,7 +8,8 @@ from fastapi import HTTPException, status
 from app.models.job import Job
 from app.models.profile import CandidateProfile
 from app.models.user import User
-from app.integrations.llm import model
+from app.integrations.llm import model, is_llm_configured
+from app.services.taxonomy_service import TaxonomyService
 from app.schemas.analysis import (
     MatchAnalysisResponse,
     SkillGapItem,
@@ -20,22 +21,8 @@ from app.schemas.analysis import (
 
 
 def _normalize_skill(skill: str) -> str:
-    """Normalize skill name for fuzzy matching (e.g. 'React.js' -> 'react', 'Fast-API' -> 'fastapi')."""
-    s = skill.lower().strip()
-    s = re.sub(r'[\.\-\/\_\s]+', '', s)
-    aliases = {
-        "reactjs": "react",
-        "nodejs": "node",
-        "vuejs": "vue",
-        "golang": "go",
-        "k8s": "kubernetes",
-        "postgres": "postgresql",
-        "psql": "postgresql",
-        "fastapi": "fastapi",
-        "rest": "restapi",
-        "restful": "restapi",
-    }
-    return aliases.get(s, s)
+    """Normalize skill name via O(1) In-Memory Open Taxonomy Cache."""
+    return TaxonomyService.resolve_skill(skill, allow_ai_learning=False).canonical_name
 
 
 class AnalysisService:
@@ -82,41 +69,95 @@ class AnalysisService:
         if not job:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Job with ID '{job_id}' not found.")
 
+        TaxonomyService.ensure_initialized(db)
         profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == user_id).first()
-        user_skills_norm = cls._extract_profile_skills(profile)
-        user_skills_raw = cls._get_raw_profile_skills(profile)
+        user_skill_dtos = TaxonomyService.build_user_skill_dtos(
+            profile.skills if profile and profile.skills else [],
+            db=db,
+        )
 
         req_skills: List[str] = job.required_skills or []
         pref_skills: List[str] = job.preferred_skills or []
 
-        matched_req = [s for s in req_skills if _normalize_skill(s) in user_skills_norm]
-        missing_req = [s for s in req_skills if _normalize_skill(s) not in user_skills_norm]
+        matched_req: List[str] = []
+        missing_req: List[str] = []
+        matched_pref: List[str] = []
+        missing_pref: List[str] = []
 
-        matched_pref = [s for s in pref_skills if _normalize_skill(s) in user_skills_norm]
-        missing_pref = [s for s in pref_skills if _normalize_skill(s) not in user_skills_norm]
+        req_weight_sum = 0.0
+        pref_weight_sum = 0.0
+        umbrella_notes: List[str] = []
+        sibling_notes: List[str] = []
+
+        for s in req_skills:
+            m_res = TaxonomyService.match_skill_hierarchical(s, user_skill_dtos, db=db)
+            if m_res.match_tier == "exact":
+                req_weight_sum += 1.0
+                matched_req.append(s)
+            elif m_res.match_tier == "umbrella":
+                req_weight_sum += 0.95
+                matched_req.append(s)
+                umbrella_notes.append(
+                    f"Đáp ứng yêu cầu nhóm '{s}' thông qua kỹ năng chuyên sâu '{m_res.matched_user_skill}' (Hierarchical Match 95%)."
+                )
+            elif m_res.match_tier == "sibling":
+                req_weight_sum += 0.70
+                missing_req.append(s)
+                sibling_notes.append(
+                    f"Có nền tảng tương đương '{m_res.matched_user_skill}' giúp chuyển đổi nhanh sang '{s}' ({m_res.category_title}, trọng số 70%)."
+                )
+            else:
+                missing_req.append(s)
+
+        for s in pref_skills:
+            m_res = TaxonomyService.match_skill_hierarchical(s, user_skill_dtos, db=db)
+            if m_res.match_tier == "exact":
+                pref_weight_sum += 1.0
+                matched_pref.append(s)
+            elif m_res.match_tier == "umbrella":
+                pref_weight_sum += 0.95
+                matched_pref.append(s)
+                umbrella_notes.append(
+                    f"Đáp ứng kỹ năng ưu tiên nhóm '{s}' qua '{m_res.matched_user_skill}' (95%)."
+                )
+            elif m_res.match_tier == "sibling":
+                pref_weight_sum += 0.70
+                missing_pref.append(s)
+                sibling_notes.append(
+                    f"Kỹ năng ưu tiên '{s}' tương đồng với '{m_res.matched_user_skill}' (70%)."
+                )
+            else:
+                missing_pref.append(s)
 
         matched_skills = matched_req + matched_pref
         missing_skills = missing_req + missing_pref
 
-        # 1. Scoring calculation
-        req_score = (len(matched_req) / len(req_skills) * 55) if req_skills else 55
-        pref_score = (len(matched_pref) / len(pref_skills) * 20) if pref_skills else 15
+        # 1. Scoring calculation (3-Tier Hierarchical Weighted Scoring)
+        req_score = (req_weight_sum / len(req_skills) * 55) if req_skills else 55
+        pref_score = (pref_weight_sum / len(pref_skills) * 20) if pref_skills else 15
 
         # Target role & experience alignment (max 15 pts)
         role_score = 0
         target_roles = [r.lower() for r in (profile.target_roles or []) if isinstance(r, str)] if profile else []
         job_title_lower = job.title.lower()
         title_tokens = set(re.findall(r'\w+', job_title_lower))
+        job_role_dto = TaxonomyService.resolve_role(job.title, db=db)
 
         if target_roles:
             best_overlap = 0.0
+            role_taxonomy_matched = False
             for r in target_roles:
+                r_dto = TaxonomyService.resolve_role(r, db=db)
+                if job_role_dto and r_dto and job_role_dto.role_id == r_dto.role_id:
+                    role_taxonomy_matched = True
                 r_tokens = set(re.findall(r'\w+', r))
                 if r_tokens:
                     overlap = len(r_tokens & title_tokens) / len(r_tokens)
                     if overlap > best_overlap:
                         best_overlap = overlap
             role_score = int(best_overlap * 12) + (3 if any(t in title_tokens for t in ["developer", "engineer"]) else 0)
+            if role_taxonomy_matched:
+                role_score = max(role_score, 13)
         else:
             role_score = 5
 
@@ -149,6 +190,7 @@ class AnalysisService:
             strengths.append(f"Kỹ năng bắt buộc đáp ứng tốt: {', '.join(matched_req[:4])}.")
         if matched_pref:
             strengths.append(f"Sở hữu các kỹ năng ưu tiên giá trị cao: {', '.join(matched_pref[:3])}.")
+        strengths.extend(umbrella_notes[:2])
         if role_score >= 8:
             strengths.append(f"Định hướng chức danh '{job.title}' hoàn toàn trùng khớp với mục tiêu nghề nghiệp của bạn.")
         if profile and profile.projects:
@@ -162,6 +204,7 @@ class AnalysisService:
             skill_gaps.append(f"Thiếu các kỹ năng bắt buộc: {', '.join(missing_req)}.")
         if missing_pref:
             skill_gaps.append(f"Chưa có các kỹ năng ưu tiên: {', '.join(missing_pref)}.")
+        skill_gaps.extend(sibling_notes[:2])
         if not skill_gaps:
             skill_gaps.append("Hồ sơ đã đáp ứng đầy đủ các từ khóa kỹ năng chính trong bài đăng.")
 
@@ -201,7 +244,11 @@ class AnalysisService:
         match_data = cls.analyze_match(db, user_id, job_id)
         job = db.query(Job).filter(Job.id == job_id).first()
         profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == user_id).first()
-        user_skills_norm = cls._extract_profile_skills(profile)
+        TaxonomyService.ensure_initialized(db)
+        user_skill_dtos = TaxonomyService.build_user_skill_dtos(
+            profile.skills if profile and profile.skills else [],
+            db=db,
+        )
 
         req_skills = job.required_skills or []
         pref_skills = job.preferred_skills or []
@@ -210,36 +257,68 @@ class AnalysisService:
         important_gaps: List[SkillGapItem] = []
         nice_to_have_gaps: List[SkillGapItem] = []
 
-        # Analyze required skills
+        seen_canonical_in_req_or_pref: Set[str] = set()
+
+        # 1. Analyze required skills with 3-Tier Hierarchical Taxonomy Matching
         for s in req_skills:
-            if _normalize_skill(s) not in user_skills_norm:
+            m_res = TaxonomyService.match_skill_hierarchical(s, user_skill_dtos, db=db)
+            seen_canonical_in_req_or_pref.add(m_res.jd_canonical)
+            if m_res.match_tier in {"exact", "umbrella"}:
+                continue
+            elif m_res.match_tier == "sibling":
+                # Downgrade from Critical to Important thanks to Sibling Tech Equivalence (0.70)
+                important_gaps.append(SkillGapItem(
+                    skill=s,
+                    importance=f"Important (Chuyển đổi nhanh từ {m_res.matched_user_skill})",
+                    reason=(
+                        f"Bạn đã sở hữu '{m_res.matched_user_skill}' thuộc cùng nhóm '{m_res.category_title}', "
+                        f"giúp rút ngắn thời gian làm quen với {s}."
+                    ),
+                    recommendation=(
+                        f"Áp dụng tư duy từ {m_res.matched_user_skill} để thực hành chuyển đổi sang {s} trong 2–3 ngày."
+                    ),
+                ))
+            else:
+                trend_tag = " [Công nghệ xu hướng]" if m_res.is_hot_tech else ""
                 critical_gaps.append(SkillGapItem(
                     skill=s,
                     importance="Critical (Bắt buộc)",
-                    reason=f"Nhà tuyển dụng {job.company} yêu cầu bắt buộc kỹ năng này trong vòng sơ loại CV.",
-                    recommendation=f"Học nhanh cú pháp/kiến trúc cốt lõi của {s} và xây dựng 1 module bài tập thực hành."
+                    reason=f"Nhà tuyển dụng {job.company} yêu cầu bắt buộc kỹ năng này trong vòng sơ loại CV.{trend_tag}",
+                    recommendation=f"Học nhanh cú pháp/kiến trúc cốt lõi của {s} và xây dựng 1 module bài tập thực hành.",
                 ))
 
-        # Check description for deeper keywords
-        desc = (job.description or "").lower()
-        core_tech_keywords = ["docker", "kubernetes", "redis", "kafka", "aws", "ci/cd", "microservices", "unit test"]
-        for kw in core_tech_keywords:
-            if kw in desc and _normalize_skill(kw) not in user_skills_norm and not any(kw in s.lower() for s in req_skills):
-                important_gaps.append(SkillGapItem(
-                    skill=kw.capitalize(),
-                    importance="Important (Quan trọng)",
-                    reason="Công nghệ này được đề cập trong phần mô tả công việc (JD) của hệ thống thực tế.",
-                    recommendation=f"Tìm hiểu cách tích hợp {kw.capitalize()} vào dự án hiện tại của bạn."
-                ))
+        # 2. Scan job description prose against full In-Memory Open Taxonomy Cache (hot_tech prioritized)
+        for scanned_dto in TaxonomyService.scan_text_for_skills(job.description or "", db=db):
+            if scanned_dto.canonical_name in seen_canonical_in_req_or_pref:
+                continue
+            m_res = TaxonomyService.match_skill_hierarchical(scanned_dto.display_name, user_skill_dtos, db=db)
+            if m_res.match_tier in {"exact", "umbrella"}:
+                continue
+            seen_canonical_in_req_or_pref.add(scanned_dto.canonical_name)
+            trend_note = " (Hot Tech)" if scanned_dto.is_hot_tech else ""
+            important_gaps.append(SkillGapItem(
+                skill=scanned_dto.display_name,
+                importance=f"Important (Quan trọng{trend_note})",
+                reason=f"Công nghệ thuộc nhóm '{scanned_dto.category_title}' được đề cập trực tiếp trong phần mô tả công việc (JD).",
+                recommendation=f"Tìm hiểu cách tích hợp {scanned_dto.display_name} vào dự án hiện tại của bạn.",
+            ))
 
-        # Analyze preferred skills
+        # 3. Analyze preferred skills
+        recorded_skills_norm = {
+            TaxonomyService.resolve_skill(g.skill, allow_ai_learning=False).canonical_name
+            for g in (critical_gaps + important_gaps)
+        }
         for s in pref_skills:
-            if _normalize_skill(s) not in user_skills_norm and not any(g.skill.lower() == s.lower() for g in critical_gaps):
+            m_res = TaxonomyService.match_skill_hierarchical(s, user_skill_dtos, db=db)
+            seen_canonical_in_req_or_pref.add(m_res.jd_canonical)
+            if m_res.match_tier in {"exact", "umbrella"}:
+                continue
+            if m_res.jd_canonical not in recorded_skills_norm:
                 nice_to_have_gaps.append(SkillGapItem(
                     skill=s,
                     importance="Nice-to-have (Điểm cộng)",
                     reason="Kỹ năng ưu tiên giúp hồ sơ của bạn nổi bật hơn so với các ứng viên khác.",
-                    recommendation=f"Xem qua tài liệu chính thức và nắm các khái niệm cơ bản của {s}."
+                    recommendation=f"Xem qua tài liệu chính thức và nắm các khái niệm cơ bản của {s}.",
                 ))
 
         # Estimate readiness timeline
@@ -382,7 +461,7 @@ class AnalysisService:
 
         # Try generating via LLM if available, not in test mode, and API key present
         llm_markdown: Optional[str] = None
-        is_testing = os.getenv("TESTING") == "1" or not os.getenv("GEMINI_API_KEY")
+        is_testing = not is_llm_configured()
         if not is_testing:
             try:
                 if model:

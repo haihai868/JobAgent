@@ -9,6 +9,7 @@ class SearchContext(TypedDict, total=False):
     criteria: dict[str, Any]
     result_job_ids: list[str]
     source: Literal["user", "cv"]
+    items: Optional[list[dict[str, Any]]]
 
 
 class PendingAction(TypedDict):
@@ -42,6 +43,7 @@ class AgentState(MessagesState):
     error: Optional[str]
     missing_fields: Optional[List[str]]
     next: Optional[str]
+    is_multi_intent: Optional[bool]
 
     # The write operation that is waiting for user approval (None when idle)
     pending_action: Optional[PendingAction]
@@ -53,5 +55,7 @@ class AgentState(MessagesState):
 
     # Long-term Persistent Memory (Tầng 3: Cross-session preferences & facts)
     user_preferences: Optional[UserPreferences]
+    # Thread identification (None if running in ad-hoc stateless mode)
+    thread_id: Optional[str]
 
 

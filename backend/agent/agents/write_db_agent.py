@@ -137,8 +137,9 @@ def write_db_agent(state: AgentState, config: RunnableConfig) -> Command:  # noq
             # --- Execute the buffered write tool ---
             tool_fn = TOOL_MAP.get(pending["tool_name"])
             if tool_fn is None:
+                goto = "supervisor" if state.get("is_multi_intent") else "responder"
                 return Command(
-                    goto="supervisor",
+                    goto=goto,
                     update={
                         "pending_action": None,
                         "hitl_confirmed": None,
@@ -148,6 +149,7 @@ def write_db_agent(state: AgentState, config: RunnableConfig) -> Command:  # noq
                                 name="write_db_agent",
                             )
                         ],
+                        "next": "FINISH" if goto == "responder" else "supervisor",
                     },
                 )
 
@@ -160,20 +162,23 @@ def write_db_agent(state: AgentState, config: RunnableConfig) -> Command:  # noq
             except Exception as exc:
                 reply = f"The operation failed with an error: {exc}"
 
+            goto = "supervisor" if state.get("is_multi_intent") else "responder"
             return Command(
-                goto="supervisor",
+                goto=goto,
                 update={
                     "pending_action": None,
                     "hitl_confirmed": None,
                     "messages": [AIMessage(content=reply, name="write_db_agent")],
                     "hops": state.get("hops", 0) + 1,
+                    "next": "FINISH" if goto == "responder" else "supervisor",
                 },
             )
 
         else:
             # confirmed is False or None -> treat as cancellation
+            goto = "supervisor" if state.get("is_multi_intent") else "responder"
             return Command(
-                goto="supervisor",
+                goto=goto,
                 update={
                     "pending_action": None,
                     "hitl_confirmed": None,
@@ -184,6 +189,7 @@ def write_db_agent(state: AgentState, config: RunnableConfig) -> Command:  # noq
                         )
                     ],
                     "hops": state.get("hops", 0) + 1,
+                    "next": "FINISH" if goto == "responder" else "supervisor",
                 },
             )
 
@@ -211,13 +217,15 @@ def write_db_agent(state: AgentState, config: RunnableConfig) -> Command:  # noq
 
         # If the LLM did NOT call any tool -> just return its text answer
         if not llm_response.tool_calls:
+            goto = "supervisor" if state.get("is_multi_intent") else "responder"
             return Command(
-                goto="supervisor",
+                goto=goto,
                 update={
                     "messages": [
                         AIMessage(content=llm_response.content, name="write_db_agent")
                     ],
                     "hops": state.get("hops", 0) + 1,
+                    "next": "FINISH" if goto == "responder" else "supervisor",
                 },
             )
 
@@ -300,11 +308,13 @@ def write_db_agent(state: AgentState, config: RunnableConfig) -> Command:  # noq
                 )
 
         # All tool calls were read-only -> return accumulated messages
+        goto = "supervisor" if state.get("is_multi_intent") else "responder"
         return Command(
-            goto="supervisor",
+            goto=goto,
             update={
                 "messages": tool_messages,
                 "hops": state.get("hops", 0) + 1,
+                "next": "FINISH" if goto == "responder" else "supervisor",
             },
         )
 
@@ -312,7 +322,7 @@ def write_db_agent(state: AgentState, config: RunnableConfig) -> Command:  # noq
         raise
     except Exception as exc:
         return Command(
-            goto="supervisor",
+            goto="responder",
             update={"error": f"write_db_agent: {exc}"},
         )
 

@@ -100,7 +100,7 @@ class CVService:
         # if update_profile true, extract text from cv and update candidate profile
         if update_profile and raw_text and len(raw_text.strip()) > 20:
             profile_extraction_service = ProfileExtractionService()
-            extracted = profile_extraction_service.extract(user_id, raw_text)
+            extracted = profile_extraction_service.extract(user_id, raw_text, db=db)
             existing_profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == user_id).first()
             if existing_profile:
                 if extracted.summary:

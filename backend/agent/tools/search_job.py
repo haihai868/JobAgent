@@ -1,7 +1,7 @@
 import uuid
 from typing import Optional, List
 from langchain_core.tools import tool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.core.database import SessionLocal
 from app.schemas.job import JobSearchRequest
@@ -17,8 +17,19 @@ class JobSearchToolInput(BaseModel):
     remote: Optional[bool] = Field(None, description="True to filter for remote positions only")
     use_candidate_profile: bool = Field(False, description="Set True to autofill criteria from candidate profile")
     page: int = Field(1, description="Page number for pagination (starts at 1)")
-    page_size: int = Field(20, description="Number of results per page (max 100)")
+    page_size: int = Field(5, description="Number of results per page for Agent (default 5, capped at max 5)")
     user_id: Optional[str] = Field(None, description="Current user ID for profile lookup or saved jobs status")
+
+    @field_validator("page_size", mode="before")
+    @classmethod
+    def clamp_page_size(cls, v):
+        if v is not None:
+            try:
+                val = int(v)
+                return max(1, min(val, 5))
+            except (ValueError, TypeError):
+                return 5
+        return 5
 
 
 @tool(
@@ -34,12 +45,12 @@ def search_jobs_in_db(
     remote: Optional[bool] = None,
     use_candidate_profile: bool = False,
     page: int = 1,
-    page_size: int = 20,
+    page_size: int = 5,
     user_id: Optional[str] = None,
 ) -> dict:
     """
     Search jobs in the database matching given filters or candidate profile.
-    Returns a dict with items, total_items, page, page_size, total_pages.
+    Returns a compact dict with top 5 items, total_items, page, page_size, total_pages.
     """
     db = SessionLocal()
     try:
@@ -52,6 +63,8 @@ def search_jobs_in_db(
         else:
             req_user_id = uuid.uuid4()
 
+        effective_page_size = min(page_size, 5) if page_size else 5
+
         request = JobSearchRequest(
             target_role=target_role,
             location=location,
@@ -61,13 +74,14 @@ def search_jobs_in_db(
             remote=remote,
             use_candidate_profile=use_candidate_profile,
             page=page,
-            page_size=page_size,
+            page_size=effective_page_size,
         )
 
         response = JobService.search_jobs(
             db=db,
             user_id=req_user_id,
             request=request,
+            compact=True,
         )
         return response.model_dump(mode="json")
     finally:

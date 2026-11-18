@@ -50,6 +50,7 @@ Rules:
   5. Choose ``clarify`` only when critical information is missing and cannot be inferred; list the missing fields in ``missing_fields``.
   6. Choose ``FINISH`` once the requested action is complete and the agent has responded.
   7. After 6 hops, always route to FINISH to avoid infinite loops.
+  8. Set ``is_multi_intent`` to True only if the user query explicitly demands multiple distinct operations across different agents in one prompt (e.g. "find python jobs and then evaluate fit for the first job"). For single-task queries, set ``is_multi_intent`` to False.
 """
 
 HELP_MESSAGE = """\
@@ -72,6 +73,7 @@ class Route(BaseModel):
     next: Literal["job_search", "write_db_agent", "analysis", "clarify", "FINISH"]
     missing_fields: list[str] = []
     reason: str
+    is_multi_intent: bool = False
 
     # For analysis agent
     analysis_mode: Literal["match", "gap", "both"] = "both"
@@ -245,10 +247,14 @@ def supervisor(state: AgentState) -> Command:
         )
 
     # Long-term memory (Tầng 3): extract and persist implicit user preferences across threads
+    # ONLY when running in a persistent session (thread_id exists) and user is authenticated
     user_id = state.get("user_id")
+    thread_id = state.get("thread_id")
     user_preferences = state.get("user_preferences")
-    if user_id and last_human_msg and isinstance(last_human_msg.content, str):
+    if user_id and thread_id and last_human_msg and isinstance(last_human_msg.content, str):
         user_preferences = extract_and_save_user_preferences(str(user_id), last_human_msg.content)
+    elif user_id and not user_preferences:
+        user_preferences = get_user_long_term_preferences(str(user_id))
 
     # Short-term session memory (Tầng 2): incremental summarization if dialogue exceeds window size
     session_summary = state.get("session_summary")
@@ -278,6 +284,7 @@ def supervisor(state: AgentState) -> Command:
         update={
             "next": decision.next,
             "missing_fields": decision.missing_fields,
+            "is_multi_intent": decision.is_multi_intent,
             "session_summary": session_summary,
             "user_preferences": user_preferences,
             "hops": hops + 1,

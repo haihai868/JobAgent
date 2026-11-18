@@ -1,0 +1,195 @@
+[
+  {
+    "role_id": "backend_developer",
+    "title": "Backend Software Engineer",
+    "domain": "software_engineering",
+    "alternate_titles": [
+      "backend",
+      "backend developer",
+      "backend engineer",
+      "back-end developer",
+      "be dev",
+      "be developer",
+      "server-side developer",
+      "python developer",
+      "junior python/fastapi developer",
+      "backend node.js / express engineer",
+      "java backend developer",
+      "golang developer",
+      "kỹ sư backend",
+      "lập trình viên backend"
+    ],
+    "core_category_ids": [
+      "programming_languages",
+      "backend_frameworks",
+      "relational_databases",
+      "nosql_key_value_databases"
+    ],
+    "source": "COMMUNITY"
+  },
+  {
+    "role_id": "frontend_developer",
+    "title": "Frontend Software Engineer",
+    "domain": "software_engineering",
+    "alternate_titles": [
+      "frontend",
+      "frontend developer",
+      "frontend engineer",
+      "front-end developer",
+      "fe dev",
+      "fe developer",
+      "react developer",
+      "frontend developer (react / next.js)",
+      "web frontend developer",
+      "kỹ sư frontend",
+      "lập trình viên frontend"
+    ],
+    "core_category_ids": [
+      "programming_languages",
+      "frontend_frameworks"
+    ],
+    "source": "COMMUNITY"
+  },
+  {
+    "role_id": "fullstack_developer",
+    "title": "Fullstack Software Engineer",
+    "domain": "software_engineering",
+    "alternate_titles": [
+      "fullstack",
+      "fullstack developer",
+      "full-stack developer",
+      "fullstack engineer",
+      "full-stack engineer",
+      "fullstack ai developer",
+      "kỹ sư fullstack"
+    ],
+    "core_category_ids": [
+      "programming_languages",
+      "backend_frameworks",
+      "frontend_frameworks",
+      "relational_databases"
+    ],
+    "source": "COMMUNITY"
+  },
+  {
+    "role_id": "ai_ml_engineer",
+    "title": "AI / Machine Learning Engineer",
+    "domain": "artificial_intelligence",
+    "alternate_titles": [
+      "ai engineer",
+      "ml engineer",
+      "machine learning engineer",
+      "machine learning engineer intern",
+      "genai engineer",
+      "llm engineer",
+      "deep learning engineer",
+      "prompt engineer",
+      "nlp engineer",
+      "computer vision engineer",
+      "ai labs",
+      "kỹ sư ai",
+      "kỹ sư học máy"
+    ],
+    "core_category_ids": [
+      "ai_ml_dl_core",
+      "llm_genai_agentic",
+      "vector_databases",
+      "programming_languages"
+    ],
+    "source": "COMMUNITY"
+  },
+  {
+    "role_id": "mlops_data_engineer",
+    "title": "MLOps & Data Engineer",
+    "domain": "data_and_mlops",
+    "alternate_titles": [
+      "mlops engineer",
+      "llmops engineer",
+      "data engineer",
+      "big data engineer",
+      "analytics engineer",
+      "kỹ sư dữ liệu"
+    ],
+    "core_category_ids": [
+      "mlops_data_engineering",
+      "containers_orchestration",
+      "cloud_platforms",
+      "relational_databases"
+    ],
+    "source": "COMMUNITY"
+  },
+  {
+    "role_id": "devops_cloud_engineer",
+    "title": "DevOps & Cloud Engineer",
+    "domain": "devops_cloud",
+    "alternate_titles": [
+      "devops",
+      "devops engineer",
+      "cloud engineer",
+      "sre",
+      "site reliability engineer",
+      "platform engineer",
+      "infrastructure engineer"
+    ],
+    "core_category_ids": [
+      "containers_orchestration",
+      "ci_cd_devops",
+      "cloud_platforms"
+    ],
+    "source": "COMMUNITY"
+  },
+  {
+    "role_id": "mobile_developer",
+    "title": "Mobile Application Developer",
+    "domain": "software_engineering",
+    "alternate_titles": [
+      "mobile developer",
+      "mobile engineer",
+      "ios developer",
+      "android developer",
+      "flutter developer",
+      "react native developer"
+    ],
+    "core_category_ids": [
+      "mobile_development",
+      "programming_languages"
+    ],
+    "source": "COMMUNITY"
+  },
+  {
+    "role_id": "qa_automation_engineer",
+    "title": "QA & Test Automation Engineer",
+    "domain": "quality_assurance",
+    "alternate_titles": [
+      "qa engineer",
+      "qc engineer",
+      "automation tester",
+      "sdet",
+      "software tester"
+    ],
+    "core_category_ids": [
+      "testing_qa_security",
+      "programming_languages"
+    ],
+    "source": "COMMUNITY"
+  },
+  {
+    "role_id": "software_engineer",
+    "title": "Software Engineer",
+    "domain": "software_engineering",
+    "alternate_titles": [
+      "software engineer",
+      "software developer",
+      "swe",
+      "developer",
+      "kỹ sư phần mềm",
+      "lập trình viên"
+    ],
+    "core_category_ids": [
+      "programming_languages",
+      "backend_frameworks",
+      "relational_databases"
+    ],
+    "source": "COMMUNITY"
+  }
+]
