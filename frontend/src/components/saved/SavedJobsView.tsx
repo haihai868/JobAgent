@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
-import { Bell, Bookmark, CheckCheck, Scale, Trash2 } from 'lucide-react';
+import { Bookmark, Scale, Trash2 } from 'lucide-react';
 import type {
   JobComparisonResponse,
   JobItemResponse,
-  NotificationResponse,
   SavedJobResponse,
 } from '../../types/api';
 
@@ -11,16 +10,11 @@ interface SavedJobsViewProps {
   isAuthenticated: boolean;
   savedJobs: SavedJobResponse[];
   loading: boolean;
-  notifications: NotificationResponse[];
-  unreadCount: number;
   comparison: JobComparisonResponse | null;
   comparing: boolean;
   onUnsave: (jobId: string) => Promise<void>;
   onCompare: (jobIds: string[]) => Promise<void>;
   onQuickAction: (action: 'match' | 'gap' | 'cv', job: JobItemResponse, index: number) => void;
-  onMarkNotifRead: (id: string) => void;
-  onMarkAllNotifRead: () => void;
-  onDeleteNotif: (id: string) => void;
   onRequireAuth: () => void;
 }
 
@@ -38,16 +32,11 @@ export const SavedJobsView: React.FC<SavedJobsViewProps> = ({
   isAuthenticated,
   savedJobs,
   loading,
-  notifications,
-  unreadCount,
   comparison,
   comparing,
   onUnsave,
   onCompare,
   onQuickAction,
-  onMarkNotifRead,
-  onMarkAllNotifRead,
-  onDeleteNotif,
   onRequireAuth,
 }) => {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -105,7 +94,6 @@ export const SavedJobsView: React.FC<SavedJobsViewProps> = ({
           </p>
         </div>
         <div className="header-actions">
-          <span className="badge badge-accent">{unreadCount} thông báo chưa đọc</span>
           <button
             type="button"
             className="btn btn-primary"
@@ -122,161 +110,96 @@ export const SavedJobsView: React.FC<SavedJobsViewProps> = ({
         </div>
       </div>
 
-      {/* Upper Split: Shortlist + Notifications Panel */}
-      <div className="two-col-saved">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {loading ? (
-            <div className="card empty-state">Đang tải danh sách việc làm đã lưu...</div>
-          ) : savedJobs.length === 0 ? (
-            <div className="card empty-state">
-              <Bookmark size={24} />
-              <div>Bạn chưa lưu công việc nào. Hãy lưu ít nhất 2 vị trí để sử dụng bảng so sánh.</div>
-            </div>
-          ) : (
-            savedJobs.map((item, idx) => {
-              const j = item.job;
-              const isChecked = selectedIds.includes(j.id);
-              return (
-                <div
-                  key={item.saved_id}
-                  className={`card ${isChecked ? 'selected' : ''}`}
-                  style={{
-                    padding: '14px 16px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 10,
-                    borderColor: isChecked ? 'var(--color-brand-primary)' : undefined,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <span className="badge badge-index">#{idx + 1}</span>
-                    <strong style={{ flex: 1, fontSize: 14 }}>
-                      {j.title} — {j.company}
-                    </strong>
-                    <button
-                      type="button"
-                      className={`chip-btn ${isChecked ? 'active' : ''}`}
-                      onClick={() => toggleSelect(j.id)}
-                    >
-                      {isChecked ? 'Đã chọn so sánh' : 'Chọn so sánh'}
-                    </button>
-                  </div>
-
-                  <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
-                    {[
-                      j.location,
-                      j.employment_type,
-                      j.is_remote ? 'Remote' : null,
-                      `Đã lưu ${new Date(item.saved_at).toLocaleDateString('vi-VN')}`,
-                    ]
-                      .filter(Boolean)
-                      .join(' • ')}
-                  </div>
-
-                  <input
-                    className="input"
-                    style={{ height: 34, fontSize: 12, backgroundColor: 'var(--color-bg-elevated)' }}
-                    placeholder="Ghi chú ứng tuyển cá nhân (vd: đã chuẩn bị CV tiếng Anh, dự kiến nộp thứ Năm)..."
-                    value={notes[j.id] || ''}
-                    onChange={(e) => updateNote(j.id, e.target.value)}
-                  />
-
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => onQuickAction('gap', j, idx + 1)}
-                    >
-                      Phân tích khoảng cách kỹ năng
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => onQuickAction('cv', j, idx + 1)}
-                    >
-                      Tạo bản thảo CV
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-outline-muted btn-sm"
-                      onClick={() => {
-                        setSelectedIds((prev) => prev.filter((id) => id !== j.id));
-                        void onUnsave(j.id);
-                      }}
-                    >
-                      <Trash2 size={12} />
-                      Bỏ lưu
-                    </button>
-                  </div>
-                </div>
-              );
-            })
-          )}
+      {/* Saved Jobs Grid */}
+      {loading ? (
+        <div className="card empty-state">Đang tải danh sách việc làm đã lưu...</div>
+      ) : savedJobs.length === 0 ? (
+        <div className="card empty-state">
+          <Bookmark size={24} />
+          <div>Bạn chưa lưu công việc nào. Hãy lưu ít nhất 2 vị trí để sử dụng bảng so sánh.</div>
         </div>
-
-        {/* Notifications Panel */}
-        <div className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 14, fontWeight: 600 }}>
-              <Bell size={15} style={{ color: 'var(--color-brand-text)' }} />
-              <span>Thông báo gần đây</span>
-            </div>
-            {unreadCount > 0 && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                style={{ fontSize: 11, height: 26 }}
-                onClick={onMarkAllNotifRead}
-              >
-                <CheckCheck size={12} />
-                Đánh dấu đã đọc
-              </button>
-            )}
-          </div>
-
-          {notifications.length === 0 ? (
-            <div style={{ fontSize: 12, color: 'var(--color-text-muted)', padding: '16px 0', textAlign: 'center' }}>
-              Chưa có thông báo mới.
-            </div>
-          ) : (
-            notifications.slice(0, 6).map((n) => (
+      ) : (
+        <div className="overview-two-col">
+          {savedJobs.map((item, idx) => {
+            const j = item.job;
+            const isChecked = selectedIds.includes(j.id);
+            return (
               <div
-                key={n.id}
+                key={item.saved_id}
+                className={`card ${isChecked ? 'selected' : ''}`}
                 style={{
-                  padding: '9px 11px',
-                  borderRadius: 'var(--radius-md)',
-                  backgroundColor: n.is_read ? 'var(--color-bg-app)' : 'var(--color-bg-accent-subtle)',
-                  border: `1px solid ${n.is_read ? 'var(--color-border-subtle)' : 'var(--color-positive-border)'}`,
+                  padding: '14px 16px',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: 3,
+                  gap: 10,
+                  borderColor: isChecked ? 'var(--color-brand-primary)' : undefined,
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                  <span
-                    style={{ fontSize: 12, fontWeight: 600, cursor: !n.is_read ? 'pointer' : 'default' }}
-                    onClick={() => !n.is_read && onMarkNotifRead(n.id)}
-                  >
-                    {n.title}
-                  </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span className="badge badge-index">#{idx + 1}</span>
+                  <strong style={{ flex: 1, fontSize: 14 }}>
+                    {j.title} — {j.company}
+                  </strong>
                   <button
                     type="button"
-                    className="btn btn-ghost btn-sm"
-                    style={{ height: 20, padding: '0 4px' }}
-                    onClick={() => onDeleteNotif(n.id)}
-                    aria-label="Xóa thông báo"
+                    className={`chip-btn ${isChecked ? 'active' : ''}`}
+                    onClick={() => toggleSelect(j.id)}
                   >
-                    <Trash2 size={11} />
+                    {isChecked ? 'Đã chọn so sánh' : 'Chọn so sánh'}
                   </button>
                 </div>
-                <div style={{ fontSize: 11.5, color: 'var(--color-text-secondary)', lineHeight: 1.45 }}>
-                  {n.content}
+
+                <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
+                  {[
+                    j.location,
+                    j.employment_type,
+                    j.is_remote ? 'Remote' : null,
+                    `Đã lưu ${new Date(item.saved_at).toLocaleDateString('vi-VN')}`,
+                  ]
+                    .filter(Boolean)
+                    .join(' • ')}
+                </div>
+
+                <input
+                  className="input"
+                  style={{ height: 34, fontSize: 12, backgroundColor: 'var(--color-bg-elevated)' }}
+                  placeholder="Ghi chú ứng tuyển cá nhân (vd: đã chuẩn bị CV tiếng Anh, dự kiến nộp thứ Năm)..."
+                  value={notes[j.id] || ''}
+                  onChange={(e) => updateNote(j.id, e.target.value)}
+                />
+
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => onQuickAction('gap', j, idx + 1)}
+                  >
+                    Phân tích khoảng cách kỹ năng
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => onQuickAction('cv', j, idx + 1)}
+                  >
+                    Tạo bản thảo CV
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline-muted btn-sm"
+                    onClick={() => {
+                      setSelectedIds((prev) => prev.filter((id) => id !== j.id));
+                      void onUnsave(j.id);
+                    }}
+                  >
+                    <Trash2 size={12} />
+                    Bỏ lưu
+                  </button>
                 </div>
               </div>
-            ))
-          )}
+            );
+          })}
         </div>
-      </div>
+      )}
 
       {/* Multi-Job Comparison Table */}
       <div className="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>

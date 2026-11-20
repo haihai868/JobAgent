@@ -6,12 +6,10 @@ import {
   ChevronLeft,
   ChevronRight,
   MapPin,
-  MessageSquare,
   Search,
   UserCheck,
 } from 'lucide-react';
-import type { JobItemResponse, NotificationResponse } from '../../types/api';
-import { NotificationBell } from '../notifications/NotificationBell';
+import type { JobItemResponse } from '../../types/api';
 
 interface JobsViewProps {
   jobs: JobItemResponse[];
@@ -21,8 +19,6 @@ interface JobsViewProps {
   loading: boolean;
   isAuthenticated: boolean;
   activeJobId: string | null;
-  chatOpen: boolean;
-  onToggleChat: () => void;
   onSearch: (params: {
     query: string;
     location: string;
@@ -34,11 +30,6 @@ interface JobsViewProps {
   onOpenDetail: (jobId: string) => void;
   onToggleSave: (jobId: string, currentlySaved: boolean) => void;
   onQuickAction: (action: 'match' | 'gap' | 'cv', job: JobItemResponse, index: number) => void;
-  notifications: NotificationResponse[];
-  unreadCount: number;
-  onMarkNotifRead: (id: string) => void;
-  onMarkAllNotifRead: () => void;
-  onDeleteNotif: (id: string) => void;
   onRequireAuth: () => void;
 }
 
@@ -52,17 +43,10 @@ export const JobsView: React.FC<JobsViewProps> = ({
   loading,
   isAuthenticated,
   activeJobId,
-  chatOpen,
-  onToggleChat,
   onSearch,
   onOpenDetail,
   onToggleSave,
   onQuickAction,
-  notifications,
-  unreadCount,
-  onMarkNotifRead,
-  onMarkAllNotifRead,
-  onDeleteNotif,
   onRequireAuth,
 }) => {
   const [query, setQuery] = useState('');
@@ -114,21 +98,10 @@ export const JobsView: React.FC<JobsViewProps> = ({
           </p>
         </div>
         <div className="header-actions">
-          <NotificationBell
-            notifications={notifications}
-            unreadCount={unreadCount}
-            isAuthenticated={isAuthenticated}
-            onMarkRead={onMarkNotifRead}
-            onMarkAllRead={onMarkAllNotifRead}
-            onDelete={onDeleteNotif}
-            onRequireAuth={onRequireAuth}
-          />
-          {!chatOpen && (
-            <button type="button" className="btn btn-primary btn-sm" onClick={onToggleChat}>
-              <MessageSquare size={14} />
-              Mở Chatbot AI
-            </button>
-          )}
+          <button type="button" className="btn btn-secondary btn-sm" onClick={handleUseProfile}>
+            <UserCheck size={14} />
+            Điền tiêu chí từ hồ sơ
+          </button>
         </div>
       </div>
 

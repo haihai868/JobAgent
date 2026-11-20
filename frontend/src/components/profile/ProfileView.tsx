@@ -178,12 +178,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       <div className="page-header" style={{ marginBottom: 0 }}>
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <h1 className="page-title">Hồ sơ năng lực cá nhân</h1>
-            <span className="badge badge-accent">Độc lập với file CV</span>
-          </div>
+          <h1 className="page-title">Hồ sơ năng lực cá nhân</h1>
           <p className="page-subtitle">
-            Nguồn dữ liệu chuẩn duy nhất phục vụ tìm kiếm việc làm, phân tích độ phù hợp và may đo CV chuẩn ATS.
+            Thông tin kỹ năng và kinh nghiệm dùng để tìm kiếm việc làm, phân tích mức độ phù hợp và tạo bản thảo CV chuẩn ATS.
           </p>
         </div>
         <div className="header-actions">

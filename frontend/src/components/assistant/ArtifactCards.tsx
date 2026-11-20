@@ -289,7 +289,7 @@ export const CVDraftMiniCard: React.FC<{
     </div>
     {data.target_job_title && (
       <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>
-        May đo cho: {data.target_job_title}
+        Tối ưu cho vị trí: {data.target_job_title}
         {data.target_company ? ` • ${data.target_company}` : ''}
       </div>
     )}

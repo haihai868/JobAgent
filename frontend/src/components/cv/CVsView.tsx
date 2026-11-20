@@ -68,7 +68,7 @@ export const CVsView: React.FC<CVsViewProps> = ({
           Đăng nhập để quản lý CV và tạo bản thảo chuẩn ATS
         </h2>
         <p style={{ margin: 0, maxWidth: 440, fontSize: 13 }}>
-          Mỗi tài khoản lưu trữ độc lập nhiều phiên bản CV (PDF/DOCX) mà không ảnh hưởng tới hồ sơ năng lực cá nhân.
+          Lưu trữ nhiều phiên bản CV và tạo bản thảo được tối ưu riêng cho từng vị trí ứng tuyển.
         </p>
         <button type="button" className="btn btn-primary" onClick={onRequireAuth}>
           Đăng nhập ngay
@@ -100,7 +100,7 @@ export const CVsView: React.FC<CVsViewProps> = ({
 
   const handleDelete = async (cv: CVResponse) => {
     const ok = window.confirm(
-      `Xóa tệp "${cv.file_name}"?\n\nLưu ý: Hồ sơ năng lực cá nhân của bạn tồn tại độc lập và hoàn toàn không bị ảnh hưởng.`,
+      `Xóa tệp "${cv.file_name}"?\n\nLưu ý: Thao tác này không ảnh hưởng đến thông tin trong Hồ sơ năng lực của bạn.`,
     );
     if (!ok) return;
     setBusyCvId(cv.id);
@@ -121,7 +121,7 @@ export const CVsView: React.FC<CVsViewProps> = ({
         <div>
           <h1 className="page-title">Quản lý CV của tôi</h1>
           <p className="page-subtitle">
-            Lưu trữ nhiều bản CV theo từng vị trí. Việc xóa file CV hoàn toàn không làm mất dữ liệu hồ sơ năng lực của bạn.
+            Lưu trữ các tệp CV gốc và tạo bản thảo được tối ưu theo từng vị trí ứng tuyển.
           </p>
         </div>
         <div className="header-actions">
@@ -268,7 +268,7 @@ export const CVsView: React.FC<CVsViewProps> = ({
                   Tự động trích xuất và cập nhật vào hồ sơ năng lực
                 </div>
                 <div style={{ fontSize: 11.5, color: 'var(--color-text-secondary)', marginTop: 2 }}>
-                  Hồ sơ năng lực cá nhân tồn tại độc lập, không bị xóa khi bạn xóa tệp CV.
+                  Tự động cập nhật các kỹ năng và kinh nghiệm từ CV vào Hồ sơ năng lực của bạn.
                 </div>
               </div>
             </label>
@@ -283,7 +283,7 @@ export const CVsView: React.FC<CVsViewProps> = ({
                 Bản thảo CV chuẩn ATS
               </h2>
               <p style={{ margin: '3px 0 0', fontSize: 12, color: 'var(--color-text-secondary)' }}>
-                Tạo bản thảo may đo từ hồ sơ năng lực của bạn theo công việc mục tiêu.
+                Tạo bản thảo CV được tối ưu từ hồ sơ năng lực theo vị trí ứng tuyển mục tiêu.
               </p>
             </div>
             {cvDraft && (

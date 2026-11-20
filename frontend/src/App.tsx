@@ -2,8 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Bookmark,
   FileText,
+  LayoutDashboard,
   LogIn,
   LogOut,
+  MessageSquare,
   Moon,
   Search,
   Sun,
@@ -40,9 +42,19 @@ import { JobDetailSlideOver } from './components/jobs/JobDetailSlideOver';
 import { CVsView } from './components/cv/CVsView';
 import { ProfileView } from './components/profile/ProfileView';
 import { SavedJobsView } from './components/saved/SavedJobsView';
+import { OverviewView } from './components/overview/OverviewView';
+import { NotificationBell } from './components/notifications/NotificationBell';
 
-type TabKey = 'jobs' | 'saved' | 'cvs' | 'profile';
+type TabKey = 'overview' | 'jobs' | 'saved' | 'cvs' | 'profile';
 type ThemeMode = 'light' | 'dark';
+
+const TAB_LABELS: Record<TabKey, string> = {
+  overview: 'Tổng quan',
+  jobs: 'Tìm kiếm việc làm',
+  saved: 'Việc làm đã lưu & So sánh',
+  cvs: 'Quản lý CV & Bản thảo ATS',
+  profile: 'Hồ sơ năng lực',
+};
 
 interface ToastMessage {
   id: string;
@@ -69,7 +81,7 @@ const WELCOME_MSG: ChatMessageItem = {
 };
 
 export function App() {
-  const [tab, setTab] = useState<TabKey>('jobs');
+  const [tab, setTab] = useState<TabKey>('overview');
   const [theme, setTheme] = useState<ThemeMode>(() => {
     const saved = localStorage.getItem(THEME_KEY);
     return saved === 'dark' ? 'dark' : 'light';
@@ -554,6 +566,15 @@ export function App() {
         <nav className="sidebar-nav" aria-label="Điều hướng chính">
           <button
             type="button"
+            className={`nav-item ${tab === 'overview' ? 'active' : ''}`}
+            onClick={() => setTab('overview')}
+          >
+            <LayoutDashboard size={16} />
+            <span>Tổng quan</span>
+          </button>
+
+          <button
+            type="button"
             className={`nav-item ${tab === 'jobs' ? 'active' : ''}`}
             onClick={() => setTab('jobs')}
           >
@@ -643,82 +664,123 @@ export function App() {
         </div>
       </aside>
 
-      {/* Main Content + Docked Chatbot AI Drawer */}
+      {/* Main Content + Global Top Utility Bar + Docked Chatbot AI Drawer */}
       <div className="workspace-body">
-        <main className="main-viewport">
-          {tab === 'jobs' && (
-            <JobsView
-              jobs={jobs}
-              totalItems={jobsTotal}
-              page={jobsPage}
-              totalPages={jobsTotalPages}
-              loading={loadingJobs}
-              isAuthenticated={Boolean(user)}
-              activeJobId={activeJob?.job.id || null}
-              chatOpen={chatOpen}
-              onToggleChat={() => setChatOpen((o) => !o)}
-              onSearch={(p) => void fetchJobs(p)}
-              onOpenDetail={(id) => void handleOpenDetail(id)}
-              onToggleSave={(id, saved) => void handleToggleSave(id, saved)}
-              onQuickAction={(action, job, ordinal) => void handleQuickAction(action, job, ordinal)}
-              notifications={notifications}
-              unreadCount={unreadCount}
-              onMarkNotifRead={(id) => void handleMarkNotifRead(id)}
-              onMarkAllNotifRead={() => void handleMarkAllNotifRead()}
-              onDeleteNotif={(id) => void handleDeleteNotif(id)}
-              onRequireAuth={() => setAuthOpen(true)}
-            />
-          )}
+        <div className="main-column">
+          <header className="workspace-header-bar">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+              <span style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>Không gian làm việc</span>
+              <span style={{ fontSize: 12, color: 'var(--color-border-strong)' }}>/</span>
+              <strong style={{ fontSize: 13, color: 'var(--color-text-primary)' }}>
+                {TAB_LABELS[tab]}
+              </strong>
+            </div>
 
-          {tab === 'cvs' && (
-            <CVsView
-              isAuthenticated={Boolean(user)}
-              cvs={cvs}
-              loadingCvs={loadingCvs}
-              availableJobs={availableJobsPool}
-              cvDraft={cvDraft}
-              generatingDraft={generatingDraft}
-              onUploadCv={handleUploadCv}
-              onDeleteCv={handleDeleteCv}
-              onExtractToProfile={handleExtractToProfile}
-              onGenerateDraft={handleGenerateDraft}
-              onCopyText={(txt) => void handleCopyText(txt)}
-              onDownloadMarkdown={handleDownloadMarkdown}
-              onRequireAuth={() => setAuthOpen(true)}
-            />
-          )}
+            <div className="header-actions">
+              <NotificationBell
+                notifications={notifications}
+                unreadCount={unreadCount}
+                isAuthenticated={Boolean(user)}
+                onMarkRead={(id) => void handleMarkNotifRead(id)}
+                onMarkAllRead={() => void handleMarkAllNotifRead()}
+                onDelete={(id) => void handleDeleteNotif(id)}
+                onRequireAuth={() => setAuthOpen(true)}
+              />
+              <button
+                type="button"
+                className={`btn btn-sm ${chatOpen ? 'btn-secondary' : 'btn-primary'}`}
+                onClick={() => setChatOpen((o) => !o)}
+              >
+                <MessageSquare size={14} />
+                {chatOpen ? 'Ẩn Chatbot AI' : 'Mở Chatbot AI'}
+              </button>
+            </div>
+          </header>
 
-          {tab === 'profile' && (
-            <ProfileView
-              isAuthenticated={Boolean(user)}
-              profile={profile}
-              cvs={cvs}
-              loading={loadingProfile}
-              onSaveProfile={handleSaveProfile}
-              onExtractFromLatestCv={handleExtractToProfile}
-              onRequireAuth={() => setAuthOpen(true)}
-            />
-          )}
+          <main className="main-viewport">
+            {tab === 'overview' && (
+              <OverviewView
+                isAuthenticated={Boolean(user)}
+                user={user}
+                profile={profile}
+                cvs={cvs}
+                savedJobs={savedJobs}
+                jobs={jobs}
+                totalJobsCount={jobsTotal}
+                onNavigateTab={(target) => setTab(target)}
+                onQuickSearch={(p) => {
+                  setTab('jobs');
+                  void fetchJobs({ ...p, page: 1 });
+                }}
+                onOpenJobDetail={(id) => void handleOpenDetail(id)}
+                onToggleSaveJob={(id, saved) => void handleToggleSave(id, saved)}
+                onQuickAction={(action, job, ordinal) => void handleQuickAction(action, job, ordinal)}
+                onRequireAuth={() => setAuthOpen(true)}
+              />
+            )}
 
-          {tab === 'saved' && (
-            <SavedJobsView
-              isAuthenticated={Boolean(user)}
-              savedJobs={savedJobs}
-              loading={loadingSaved}
-              notifications={notifications}
-              unreadCount={unreadCount}
-              comparison={comparison}
-              comparing={comparing}
-              onUnsave={(id) => handleToggleSave(id, true)}
-              onCompare={handleCompare}
-              onQuickAction={(action, job, ordinal) => void handleQuickAction(action, job, ordinal)}
-              onMarkNotifRead={(id) => void handleMarkNotifRead(id)}
-              onMarkAllNotifRead={() => void handleMarkAllNotifRead()}
-              onDeleteNotif={(id) => void handleDeleteNotif(id)}
-              onRequireAuth={() => setAuthOpen(true)}
-            />
-          )}
-        </main>
+            {tab === 'jobs' && (
+              <JobsView
+                jobs={jobs}
+                totalItems={jobsTotal}
+                page={jobsPage}
+                totalPages={jobsTotalPages}
+                loading={loadingJobs}
+                isAuthenticated={Boolean(user)}
+                activeJobId={activeJob?.job.id || null}
+                onSearch={(p) => void fetchJobs(p)}
+                onOpenDetail={(id) => void handleOpenDetail(id)}
+                onToggleSave={(id, saved) => void handleToggleSave(id, saved)}
+                onQuickAction={(action, job, ordinal) => void handleQuickAction(action, job, ordinal)}
+                onRequireAuth={() => setAuthOpen(true)}
+              />
+            )}
+
+            {tab === 'cvs' && (
+              <CVsView
+                isAuthenticated={Boolean(user)}
+                cvs={cvs}
+                loadingCvs={loadingCvs}
+                availableJobs={availableJobsPool}
+                cvDraft={cvDraft}
+                generatingDraft={generatingDraft}
+                onUploadCv={handleUploadCv}
+                onDeleteCv={handleDeleteCv}
+                onExtractToProfile={handleExtractToProfile}
+                onGenerateDraft={handleGenerateDraft}
+                onCopyText={(txt) => void handleCopyText(txt)}
+                onDownloadMarkdown={handleDownloadMarkdown}
+                onRequireAuth={() => setAuthOpen(true)}
+              />
+            )}
+
+            {tab === 'profile' && (
+              <ProfileView
+                isAuthenticated={Boolean(user)}
+                profile={profile}
+                cvs={cvs}
+                loading={loadingProfile}
+                onSaveProfile={handleSaveProfile}
+                onExtractFromLatestCv={handleExtractToProfile}
+                onRequireAuth={() => setAuthOpen(true)}
+              />
+            )}
+
+            {tab === 'saved' && (
+              <SavedJobsView
+                isAuthenticated={Boolean(user)}
+                savedJobs={savedJobs}
+                loading={loadingSaved}
+                comparison={comparison}
+                comparing={comparing}
+                onUnsave={(id) => handleToggleSave(id, true)}
+                onCompare={handleCompare}
+                onQuickAction={(action, job, ordinal) => void handleQuickAction(action, job, ordinal)}
+                onRequireAuth={() => setAuthOpen(true)}
+              />
+            )}
+          </main>
+        </div>
 
         <ChatbotDrawer
           isOpen={chatOpen}

@@ -410,10 +410,32 @@ a:hover {
   overflow: hidden;
 }
 
+.main-column {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+.workspace-header-bar {
+  height: 52px;
+  min-height: 52px;
+  padding: 0 28px;
+  background-color: var(--color-bg-surface);
+  border-bottom: 1px solid var(--color-border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
 .main-viewport {
   flex: 1;
   min-width: 0;
-  height: 100%;
+  min-height: 0;
   overflow-y: auto;
   padding: 24px 28px;
 }
@@ -1022,9 +1044,157 @@ a:hover {
   gap: 10px;
 }
 
+/* Semantic Badges & Overview Dashboard */
+.badge-emerald {
+  background-color: var(--color-emerald-bg);
+  border-color: var(--color-emerald-border);
+  color: var(--color-emerald-text);
+}
+
+.badge-amber {
+  background-color: var(--color-amber-bg);
+  border-color: var(--color-amber-border);
+  color: var(--color-amber-text);
+}
+
+.badge-teal {
+  background-color: var(--color-teal-bg);
+  border-color: var(--color-teal-border);
+  color: var(--color-teal-text);
+}
+
+.overview-hero {
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border-subtle);
+  border-top: 3px solid var(--color-brand-primary);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.overview-steps-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px;
+}
+
+.overview-step-card {
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.overview-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 14px;
+}
+
+.overview-kpi-card {
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border-subtle);
+  border-top: 3px solid var(--color-brand-primary);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.overview-kpi-card.accent-navy {
+  border-top-color: var(--color-brand-primary);
+}
+
+.overview-kpi-card.accent-emerald {
+  border-top-color: var(--color-emerald-text);
+}
+
+.overview-kpi-card.accent-amber {
+  border-top-color: var(--color-amber-text);
+}
+
+.overview-kpi-card.accent-teal {
+  border-top-color: var(--color-teal-text);
+}
+
+.overview-kpi-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.overview-kpi-metric {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--color-text-primary);
+  letter-spacing: -0.02em;
+}
+
+.overview-icon-box {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-md);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+}
+
+.overview-icon-box.navy {
+  background-color: var(--color-positive-bg);
+  border-color: var(--color-positive-border);
+  color: var(--color-positive-text);
+}
+
+.overview-icon-box.emerald {
+  background-color: var(--color-emerald-bg);
+  border-color: var(--color-emerald-border);
+  color: var(--color-emerald-text);
+}
+
+.overview-icon-box.amber {
+  background-color: var(--color-amber-bg);
+  border-color: var(--color-amber-border);
+  color: var(--color-amber-text);
+}
+
+.overview-icon-box.teal {
+  background-color: var(--color-teal-bg);
+  border-color: var(--color-teal-border);
+  color: var(--color-teal-text);
+}
+
+.overview-main-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.overview-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  align-items: start;
+}
+
 @media (max-width: 1180px) {
   .two-col-layout,
-  .two-col-saved {
+  .two-col-saved,
+  .overview-main-grid,
+  .overview-two-col {
     grid-template-columns: 1fr;
   }
 
