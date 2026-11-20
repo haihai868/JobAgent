@@ -1,0 +1,335 @@
+export interface UserResponse {
+  id: string;
+  email: string;
+  full_name?: string | null;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface TokenResponse {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+  expires_in: number;
+}
+
+export interface CVResponse {
+  id: string;
+  file_name: string;
+  file_type: string;
+  file_size: number;
+  status: string;
+  created_at: string;
+}
+
+export interface CVUploadResponse {
+  id: string;
+  file_name: string;
+  status: string;
+  update_profile_requested: boolean;
+  created_at: string;
+  message: string;
+}
+
+export interface SkillItem {
+  name: string;
+  canonical_name?: string | null;
+  taxonomy_id?: string | null;
+  category_id?: string | null;
+  category_title?: string | null;
+  is_hot_tech?: boolean;
+  category?: string | null;
+  level?: string | null;
+  years?: number | string | null;
+  source?: string | null;
+}
+
+export interface EducationItem {
+  school: string;
+  degree?: string | null;
+  field_of_study?: string | null;
+  start_year?: number | null;
+  end_year?: number | null;
+  gpa?: number | null;
+}
+
+export interface ExperienceItem {
+  company: string;
+  role?: string | null;
+  position?: string | null;
+  start_date?: string | null;
+  end_date?: string | null;
+  description?: string | null;
+  technologies?: string[];
+}
+
+export interface ProjectItem {
+  name: string;
+  role?: string | null;
+  description?: string | null;
+  technologies?: string[];
+  url?: string | null;
+}
+
+export interface CertificationItem {
+  name: string;
+  issuer?: string | null;
+  issue_date?: string | null;
+}
+
+export interface LanguageItem {
+  language: string;
+  proficiency?: string | null;
+}
+
+export interface CandidateProfileResponse {
+  id: string;
+  user_id: string;
+  summary?: string | null;
+  target_roles: string[];
+  educations: EducationItem[];
+  skills: SkillItem[];
+  experiences: ExperienceItem[];
+  projects: ProjectItem[];
+  certifications: CertificationItem[];
+  languages: LanguageItem[];
+  updated_at?: string | null;
+}
+
+export interface CandidateProfileUpdate {
+  summary?: string | null;
+  target_roles?: string[];
+  educations?: EducationItem[];
+  skills?: SkillItem[];
+  experiences?: ExperienceItem[];
+  projects?: ProjectItem[];
+  certifications?: CertificationItem[];
+  languages?: LanguageItem[];
+}
+
+export interface JobSearchRequest {
+  query?: string | null;
+  target_role?: string | null;
+  location?: string | null;
+  experience_level?: string | null;
+  employment_type?: string | null;
+  skills?: string[];
+  remote?: boolean | null;
+  use_candidate_profile?: boolean;
+  page?: number;
+  page_size?: number;
+}
+
+export interface JobItemResponse {
+  id: string;
+  title: string;
+  company: string;
+  location?: string | null;
+  employment_type?: string | null;
+  is_remote: boolean;
+  description_snippet?: string | null;
+  required_skills: string[];
+  preferred_skills: string[];
+  source: string;
+  url?: string | null;
+  published_at?: string | null;
+  is_saved: boolean;
+}
+
+export interface JobSearchResponse {
+  items: JobItemResponse[];
+  total_items: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
+
+export interface JobDetailResponse {
+  id: string;
+  title: string;
+  company: string;
+  location?: string | null;
+  employment_type?: string | null;
+  is_remote: boolean;
+  description?: string | null;
+  required_skills: string[];
+  preferred_skills: string[];
+  experience_requirements: Record<string, unknown>;
+  source: string;
+  url?: string | null;
+  published_at?: string | null;
+  is_saved: boolean;
+}
+
+export interface SavedJobResponse {
+  saved_id: string;
+  saved_at: string;
+  job: JobItemResponse;
+}
+
+export interface SavedJobListResponse {
+  items: SavedJobResponse[];
+  total_items: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
+
+export interface NotificationResponse {
+  id: string;
+  user_id: string;
+  title: string;
+  content: string;
+  type: string;
+  is_read: boolean;
+  link?: string | null;
+  metadata: Record<string, unknown>;
+  created_at: string;
+  read_at?: string | null;
+}
+
+export interface NotificationListResponse {
+  items: NotificationResponse[];
+  total_items: number;
+  unread_count: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
+
+export interface ProjectEvidenceItem {
+  source_type: string;
+  source_name: string;
+  matched_skills: string[];
+  jd_requirement: string;
+  alignment_explanation: string;
+}
+
+export interface MatchAnalysisResponse {
+  job_id: string;
+  job_title: string;
+  company: string;
+  location?: string | null;
+  score: number;
+  fit_level: string;
+  matched_skills: string[];
+  missing_skills: string[];
+  strengths: string[];
+  skill_gaps: string[];
+  advice: string;
+  evidence_mappings?: ProjectEvidenceItem[];
+  interview_talking_points?: string[];
+  analysis_tier?: string;
+}
+
+export interface SkillGapItem {
+  skill: string;
+  importance: string;
+  reason: string;
+  recommendation: string;
+  existing_foundation?: string[];
+  bridge_strategy?: string | null;
+  project_upgrade_suggestion?: string | null;
+}
+
+export interface SkillGapAnalysisResponse {
+  job_id: string;
+  job_title: string;
+  company: string;
+  overall_score: number;
+  readiness_timeline: string;
+  critical_gaps: SkillGapItem[];
+  important_gaps: SkillGapItem[];
+  nice_to_have_gaps: SkillGapItem[];
+  action_plan: string[];
+  capstone_project_idea?: string | null;
+  analysis_tier?: string;
+}
+
+export interface CareerTradeoffInsight {
+  best_immediate_fit_job_id: string;
+  best_immediate_fit_title: string;
+  best_immediate_fit_reason: string;
+  best_long_term_growth_job_id: string;
+  best_long_term_growth_title: string;
+  best_long_term_growth_reason: string;
+  application_strategy: string[];
+}
+
+export interface JobComparisonItem {
+  rank: number;
+  job_id: string;
+  job_title: string;
+  company: string;
+  location?: string | null;
+  employment_type?: string | null;
+  is_remote: boolean;
+  score: number;
+  fit_level: string;
+  key_strengths: string[];
+  key_gaps: string[];
+  growth_skills?: string[];
+  immediate_win_probability?: string;
+  career_leverage_note?: string | null;
+}
+
+export interface JobComparisonResponse {
+  total_jobs: number;
+  best_choice: JobComparisonItem;
+  ranking: JobComparisonItem[];
+  summary_advice: string;
+  tradeoff_analysis?: CareerTradeoffInsight | null;
+  analysis_tier?: string;
+}
+
+export interface CVDraftResponse {
+  title: string;
+  markdown_content: string;
+  target_job_title?: string | null;
+  target_company?: string | null;
+  highlights: string[];
+  structured_data?: Record<string, unknown> | null;
+}
+
+export interface PendingActionPayload {
+  tool_name: string;
+  description: string;
+  args: Record<string, unknown>;
+}
+
+export interface ClarifyPayload {
+  message: string;
+  missing_fields: string[];
+}
+
+export interface ChatResponse {
+  final_answer: string;
+  pending_action?: PendingActionPayload | null;
+  clarify_data?: ClarifyPayload | null;
+  fit_analysis?: MatchAnalysisResponse | null;
+  skill_gap_analysis?: SkillGapAnalysisResponse | null;
+  job_comparison?: JobComparisonResponse | null;
+  cv_draft?: CVDraftResponse | null;
+  referenced_job_ids?: string[] | null;
+}
+
+export interface AgentMemoryResponse {
+  user_id: string | null;
+  short_term: {
+    thread_id: string;
+    active_turns_count: number;
+    session_summary: string;
+  };
+  long_term: {
+    preferences: {
+      target_roles?: string[];
+      preferred_skills?: string[];
+      preferred_locations?: string[];
+      workplace_type?: string;
+      min_salary?: number;
+      career_notes?: string[];
+    };
+    episodic_events: Array<Record<string, unknown>>;
+    memory_block: string;
+  };
+}

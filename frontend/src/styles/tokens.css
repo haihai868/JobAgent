@@ -1,0 +1,85 @@
+/* JobAgent Design System Tokens
+ * Minimalist Monochrome (White / Black / Neutral Gray) + Classic Navy Accent (#2E51A2)
+ * Zero neon gradients, zero halo glows, clean Light & Dark modes
+ */
+
+:root,
+[data-theme='light'] {
+  --color-bg-app: #f7f7f8;
+  --color-bg-surface: #ffffff;
+  --color-bg-elevated: #f1f2f4;
+  --color-bg-hover: #eceef1;
+  --color-bg-accent-subtle: #edf2fa;
+
+  --color-border-subtle: #e4e4e7;
+  --color-border-strong: #d4d4d8;
+
+  --color-text-primary: #111113;
+  --color-text-secondary: #52525b;
+  --color-text-muted: #71717a;
+
+  --color-brand-primary: #2e51a2;
+  --color-brand-hover: #244082;
+  --color-brand-text: #2e51a2;
+  --color-on-primary: #ffffff;
+
+  /* Restrained semantic tokens mapped to monochrome + #2E51A2 */
+  --color-positive-bg: #edf2fa;
+  --color-positive-border: #b8c9eb;
+  --color-positive-text: #2e51a2;
+
+  --color-neutral-badge-bg: #f1f2f4;
+  --color-neutral-badge-border: #d4d4d8;
+  --color-neutral-badge-text: #3f3f46;
+
+  --color-muted-alert-bg: #f4f4f5;
+  --color-muted-alert-border: #d4d4d8;
+  --color-muted-alert-text: #27272a;
+
+  --shadow-sm: 0 1px 2px rgba(17, 17, 19, 0.05);
+  --shadow-md: 0 8px 24px rgba(17, 17, 19, 0.08);
+  --shadow-lg: 0 18px 40px rgba(17, 17, 19, 0.14);
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+[data-theme='dark'] {
+  --color-bg-app: #0a0a0b;
+  --color-bg-surface: #121214;
+  --color-bg-elevated: #1a1a1e;
+  --color-bg-hover: #222227;
+  --color-bg-accent-subtle: #152238;
+
+  --color-border-subtle: #26262a;
+  --color-border-strong: #3f3f46;
+
+  --color-text-primary: #f4f4f5;
+  --color-text-secondary: #a1a1aa;
+  --color-text-muted: #71717a;
+
+  --color-brand-primary: #2e51a2;
+  --color-brand-hover: #3a62bf;
+  --color-brand-text: #7fa0ec;
+  --color-on-primary: #ffffff;
+
+  --color-positive-bg: #152238;
+  --color-positive-border: #2e51a2;
+  --color-positive-text: #7fa0ec;
+
+  --color-neutral-badge-bg: #1a1a1e;
+  --color-neutral-badge-border: #3f3f46;
+  --color-neutral-badge-text: #d4d4d8;
+
+  --color-muted-alert-bg: #18181b;
+  --color-muted-alert-border: #3f3f46;
+  --color-muted-alert-text: #d4d4d8;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 20px 44px rgba(0, 0, 0, 0.6);
+}

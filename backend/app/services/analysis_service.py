@@ -1,9 +1,9 @@
 import uuid
 import re
-import os
 from typing import List, Dict, Any, Optional, Set
 from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
+from langchain_core.messages import SystemMessage, HumanMessage
 
 from app.models.job import Job
 from app.models.profile import CandidateProfile
@@ -12,17 +12,168 @@ from app.integrations.llm import model, is_llm_configured
 from app.services.taxonomy_service import TaxonomyService
 from app.schemas.analysis import (
     MatchAnalysisResponse,
+    ProjectEvidenceItem,
+    StructuredMatchInsight,
     SkillGapItem,
+    StructuredSkillGapInsight,
     SkillGapAnalysisResponse,
     JobComparisonItem,
+    CareerTradeoffInsight,
+    StructuredComparisonInsight,
     JobComparisonResponse,
     CVDraftResponse,
 )
 
 
+SKILL_ALIAS_MAP: Dict[str, str] = {
+    "ts": "typescript",
+    "js": "javascript",
+    "py": "python",
+    "pg": "postgresql",
+    "mongo": "mongodb",
+    "aws": "aws",
+    "gcp": "gcp",
+    "azure": "azure",
+    "cicd": "ci_cd",
+    "ci/cd": "ci_cd",
+    "githubactions": "ci_cd",
+    "github actions": "ci_cd",
+    "nextjs": "nextjs",
+    "next.js": "nextjs",
+    "fastapi": "fastapi",
+    "rag": "rag",
+    "langchain": "langchain",
+    "langgraph": "langgraph",
+    "rabbitmq": "rabbitmq",
+    "graphql": "graphql",
+    "grpc": "grpc",
+    "pytest": "pytest",
+    "k8s": "kubernetes",
+}
+
+EXTENDED_TECH_KEYWORDS: Dict[str, str] = {
+    "docker": "Docker",
+    "kubernetes": "Kubernetes",
+    "redis": "Redis",
+    "kafka": "Kafka",
+    "rabbitmq": "RabbitMQ",
+    "aws": "AWS",
+    "gcp": "GCP",
+    "azure": "Azure",
+    "ci/cd": "CI/CD",
+    "microservices": "Microservices",
+    "unit test": "Unit Test",
+    "pytest": "Pytest",
+    "postgresql": "PostgreSQL",
+    "mongodb": "MongoDB",
+    "elasticsearch": "Elasticsearch",
+    "graphql": "GraphQL",
+    "grpc": "gRPC",
+    "typescript": "TypeScript",
+    "next.js": "Next.js",
+    "tailwind": "Tailwind",
+    "pytorch": "PyTorch",
+    "tensorflow": "TensorFlow",
+    "langchain": "LangChain",
+    "langgraph": "LangGraph",
+    "rag": "RAG",
+    "prometheus": "Prometheus",
+    "grafana": "Grafana",
+    "terraform": "Terraform",
+    "linux": "Linux",
+    "nginx": "Nginx",
+}
+
+SKILL_BRIDGE_KNOWLEDGE: Dict[str, Dict[str, Any]] = {
+    "kubernetes": {
+        "foundations": ["docker", "fastapi", "linux", "microservices"],
+        "strategy": "Chuyển tiếp từ kinh nghiệm đóng gói container và triển khai dịch vụ sang điều phối pod, Deployment, Service và ConfigMap trên Minikube/Kind.",
+        "upgrade": "Viết manifests Deployment và Service Kubernetes cho container của dự án {anchor_name} để chạy thử trên Kind/Minikube.",
+    },
+    "redis": {
+        "foundations": ["postgresql", "mysql", "fastapi", "nodejs", "python"],
+        "strategy": "Tận dụng tư duy tối ưu truy vấn CSDL và backend API để triển khai mô hình Cache-Aside với TTL và Rate Limiting.",
+        "upgrade": "Tích hợp Redis Cache-Aside cho các endpoint đọc dữ liệu tần suất cao trong dự án {anchor_name}.",
+    },
+    "kafka": {
+        "foundations": ["fastapi", "nodejs", "microservices", "python", "java", "rabbitmq"],
+        "strategy": "Áp dụng kinh nghiệm xây dựng backend service để tách các tác vụ bất đồng bộ sang mô hình Event-Driven Producer/Consumer.",
+        "upgrade": "Bổ sung luồng Producer/Consumer Kafka xử lý sự kiện nền cho dự án {anchor_name}.",
+    },
+    "rabbitmq": {
+        "foundations": ["fastapi", "nodejs", "microservices", "python", "java", "kafka"],
+        "strategy": "Chuyển hóa kiến thức API bất đồng bộ sang mô hình Message Queue (Exchange/Routing Key/DLQ) cho tác vụ nền.",
+        "upgrade": "Tích hợp hàng đợi RabbitMQ xử lý công việc bất đồng bộ trong dự án {anchor_name}.",
+    },
+    "aws": {
+        "foundations": ["docker", "nginx", "linux", "ci_cd", "gcp"],
+        "strategy": "Dựa trên nền tảng Docker và Linux để triển khai dịch vụ container lên ECS/EC2 và kết nối Object Storage (S3).",
+        "upgrade": "Đóng gói và triển khai dịch vụ từ dự án {anchor_name} lên AWS ECS/Fargate kèm S3.",
+    },
+    "gcp": {
+        "foundations": ["docker", "nginx", "linux", "ci_cd", "aws"],
+        "strategy": "Dựa trên nền tảng Docker/Linux để triển khai serverless container lên Cloud Run và quản lý dữ liệu trên Cloud SQL.",
+        "upgrade": "Deploy dịch vụ Docker của dự án {anchor_name} lên Google Cloud Run kết nối Cloud SQL.",
+    },
+    "azure": {
+        "foundations": ["docker", "linux", "ci_cd", "aws", "gcp"],
+        "strategy": "Áp dụng nền tảng container/DevOps để vận hành ứng dụng trên Azure Container Apps.",
+        "upgrade": "Triển khai thử nghiệm dịch vụ dự án {anchor_name} lên Azure Container Apps.",
+    },
+    "typescript": {
+        "foundations": ["javascript", "react", "nodejs"],
+        "strategy": "Nâng cấp trực tiếp từ JavaScript/React bằng cách áp dụng kiểu dữ liệu tĩnh, interface/generic và strict type-checking.",
+        "upgrade": "Bật TypeScript strict mode và định nghĩa API types chuẩn cho dự án {anchor_name}.",
+    },
+    "nextjs": {
+        "foundations": ["javascript", "react", "typescript"],
+        "strategy": "Chuyển đổi từ SPA React thuần sang App Router, Server Components và cơ chế SSR/ISR để tối ưu hiệu năng và SEO.",
+        "upgrade": "Chuyển một luồng giao diện chính của dự án {anchor_name} sang kiến trúc App Router của Next.js.",
+    },
+    "ci_cd": {
+        "foundations": ["git", "pytest", "unit_testing", "docker"],
+        "strategy": "Kết hợp quy trình Git và kiểm thử tự động thành pipeline build, test và kiểm tra chất lượng khi push code.",
+        "upgrade": "Thêm workflow GitHub Actions tự động chạy unit test và build Docker image cho dự án {anchor_name}.",
+    },
+    "prometheus": {
+        "foundations": ["docker", "fastapi", "linux", "nginx"],
+        "strategy": "Bổ sung endpoint `/metrics` từ hệ thống API sẵn có để thu thập độ trễ, throughput và tỷ lệ lỗi theo thời gian thực.",
+        "upgrade": "Tích hợp Prometheus exporter thu thập chỉ số latency API cho dự án {anchor_name}.",
+    },
+    "grafana": {
+        "foundations": ["prometheus", "docker", "linux"],
+        "strategy": "Xây dựng dashboard trực quan hóa các chỉ số hệ thống từ Prometheus và thiết lập cảnh báo ngưỡng lỗi.",
+        "upgrade": "Dựng dashboard Grafana giám sát tình trạng dịch vụ cho dự án {anchor_name}.",
+    },
+    "terraform": {
+        "foundations": ["aws", "gcp", "docker", "linux", "ci_cd"],
+        "strategy": "Chuyển thao tác cấu hình hạ tầng thủ công sang mô tả Infrastructure as Code (IaC) có thể tái lập.",
+        "upgrade": "Viết module Terraform khai báo tài nguyên mạng và container cho dự án {anchor_name}.",
+    },
+    "graphql": {
+        "foundations": ["fastapi", "rest_api", "python", "typescript", "javascript"],
+        "strategy": "Chuyển tiếp từ thiết kế REST endpoint sang Schema SDL, Query/Mutation resolver và tránh lỗi N+1 query.",
+        "upgrade": "Bổ sung GraphQL endpoint phục vụ truy vấn dữ liệu linh hoạt cho dự án {anchor_name}.",
+    },
+    "grpc": {
+        "foundations": ["fastapi", "microservices", "python", "golang"],
+        "strategy": "Áp dụng kinh nghiệm thiết kế API sang định nghĩa `.proto` hợp đồng dữ liệu nhị phân hiệu năng cao giữa các service.",
+        "upgrade": "Tách một giao tiếp nội bộ trong dự án {anchor_name} sang gRPC/Protobuf.",
+    },
+    "langgraph": {
+        "foundations": ["python", "langchain", "fastapi", "rag"],
+        "strategy": "Mở rộng từ chuỗi prompt tuyến tính sang đồ thị trạng thái đa tác tử (StateGraph, Checkpointer, HITL interrupt).",
+        "upgrade": "Thiết kế lại luồng điều phối tác vụ AI trong dự án {anchor_name} bằng StateGraph.",
+    },
+}
+
+
 def _normalize_skill(skill: str) -> str:
-    """Normalize skill name via O(1) In-Memory Open Taxonomy Cache."""
-    return TaxonomyService.resolve_skill(skill, allow_ai_learning=False).canonical_name
+    """Normalize skill name via common alias map and O(1) In-Memory Open Taxonomy Cache."""
+    raw_lower = str(skill or "").strip().lower()
+    compact = re.sub(r"[\.\-\_\s]+", "", raw_lower)
+    mapped = SKILL_ALIAS_MAP.get(raw_lower) or SKILL_ALIAS_MAP.get(compact) or skill
+    return TaxonomyService.resolve_skill(mapped, allow_ai_learning=False).canonical_name
 
 
 class AnalysisService:
@@ -41,9 +192,9 @@ class AnalysisService:
         return skills
 
     @staticmethod
-    def _get_raw_profile_skills(profile: CandidateProfile) -> List[str]:
+    def _get_raw_profile_skills(profile: Optional[CandidateProfile]) -> List[str]:
         """Get original skill names from candidate profile."""
-        raw_skills = []
+        raw_skills: List[str] = []
         if not profile or not profile.skills:
             return raw_skills
 
@@ -55,15 +206,431 @@ class AnalysisService:
         return raw_skills
 
     @classmethod
+    def _enrich_with_llm(
+        cls,
+        schema_cls: Any,
+        system_prompt: str,
+        user_prompt: str,
+        llm_provider: Any = None,
+    ) -> Optional[Any]:
+        """Tier-2 helper: invoke structured LLM safely with graceful fallback to None."""
+        active_llm = llm_provider if llm_provider is not None else (model if is_llm_configured() else None)
+        if active_llm is None or not hasattr(active_llm, "with_structured_output"):
+            return None
+
+        try:
+            structured_llm = active_llm.with_structured_output(schema_cls)
+            result = structured_llm.invoke([
+                SystemMessage(content=system_prompt),
+                HumanMessage(content=user_prompt),
+            ])
+            return result
+        except Exception:
+            return None
+
+    @classmethod
+    def _extract_deep_jd_skills(cls, job: Job, db: Optional[Session] = None) -> List[str]:
+        """
+        Scan job.description using word-boundary EXTENDED_TECH_KEYWORDS regex and Open Taxonomy Cache,
+        deduplicating against required_skills and preferred_skills.
+        """
+        text_content = job.description or ""
+        if not text_content.strip():
+            return []
+
+        existing_norm: Set[str] = {
+            _normalize_skill(s)
+            for s in ((job.required_skills or []) + (job.preferred_skills or []))
+            if s
+        }
+        found: List[str] = []
+        seen_norm: Set[str] = set()
+
+        def _register_candidate(display_name: str) -> None:
+            norm = _normalize_skill(display_name)
+            if not norm or norm in existing_norm or norm in seen_norm:
+                return
+            seen_norm.add(norm)
+            found.append(display_name)
+
+        # 1. Word-boundary match for curated EXTENDED_TECH_KEYWORDS
+        text_lower = text_content.lower()
+        for kw, display_name in EXTENDED_TECH_KEYWORDS.items():
+            pattern = rf"(?<![A-Za-z0-9]){re.escape(kw)}(?![A-Za-z0-9])"
+            if re.search(pattern, text_lower):
+                _register_candidate(display_name)
+
+        # 2. Scan via In-Memory Open Taxonomy Cache
+        for scanned_dto in TaxonomyService.scan_text_for_skills(text_content, db=db):
+            _register_candidate(scanned_dto.display_name)
+
+        return found
+
+    @staticmethod
+    def _match_record_skills(
+        evidence_text: str,
+        tech_list: List[str],
+        jd_norm_to_display: Dict[str, str],
+    ) -> tuple[List[str], Set[str]]:
+        """Collect JD skills mentioned in a project or experience entry."""
+        item_matched: List[str] = []
+        seen_item_norm: Set[str] = set()
+
+        for t in tech_list:
+            tn = _normalize_skill(t)
+            if tn in jd_norm_to_display and tn not in seen_item_norm:
+                seen_item_norm.add(tn)
+                item_matched.append(jd_norm_to_display[tn])
+
+        for norm_s, disp_s in jd_norm_to_display.items():
+            if norm_s in seen_item_norm:
+                continue
+            if re.search(rf"(?<![A-Za-z0-9]){re.escape(disp_s.lower())}(?![A-Za-z0-9])", evidence_text):
+                seen_item_norm.add(norm_s)
+                item_matched.append(disp_s)
+
+        return item_matched, seen_item_norm
+
+    @classmethod
+    def _extract_evidence_from_profile(
+        cls,
+        profile: Optional[CandidateProfile],
+        job: Job,
+        matched_skills: List[str],
+        db: Optional[Session] = None,
+    ) -> List[ProjectEvidenceItem]:
+        """
+        Tier-1 Evidence Mapper: correlate candidate's actual projects and work experiences
+        strictly against the job's required/preferred/extended skills.
+        """
+        if not profile:
+            return []
+
+        deep_skills = cls._extract_deep_jd_skills(job, db=db)
+        jd_skills_all = list(dict.fromkeys((job.required_skills or []) + (job.preferred_skills or []) + deep_skills))
+        req_norm_set = {_normalize_skill(s) for s in (job.required_skills or [])}
+
+        jd_norm_to_display: Dict[str, str] = {}
+        for s in jd_skills_all:
+            n = _normalize_skill(s)
+            if n and n not in jd_norm_to_display:
+                jd_norm_to_display[n] = s
+        matched_norm_set = {_normalize_skill(s) for s in matched_skills}
+
+        records: List[Dict[str, Any]] = []
+        for prj in (profile.projects or []):
+            if not isinstance(prj, dict):
+                continue
+            pname = str(prj.get("name") or "").strip()
+            if not pname:
+                continue
+            prole = str(prj.get("role") or "").strip()
+            pdesc = str(prj.get("description") or "").strip()
+            ptechs = prj.get("technologies") or []
+            tech_list = [str(t).strip() for t in ptechs if t] if isinstance(ptechs, list) else []
+            records.append({
+                "source_type": "project",
+                "source_name": pname,
+                "evidence_text": f"{pname} {prole} {pdesc} {' '.join(tech_list)}".lower(),
+                "tech_list": tech_list,
+                "fallback_skills": tech_list[:3] if (matched_norm_set and tech_list) else [],
+            })
+
+        for exp in (profile.experiences or []):
+            if not isinstance(exp, dict):
+                continue
+            company = str(exp.get("company") or "").strip()
+            role = str(exp.get("role") or exp.get("position") or "").strip()
+            if not company and not role:
+                continue
+            source_name = f"{role} @ {company}" if (role and company) else (role or company)
+            edesc = str(exp.get("description") or "").strip()
+            etechs = exp.get("technologies") or []
+            tech_list = [str(t).strip() for t in etechs if t] if isinstance(etechs, list) else []
+            records.append({
+                "source_type": "experience",
+                "source_name": source_name,
+                "evidence_text": f"{role} {company} {edesc} {' '.join(tech_list)}".lower(),
+                "tech_list": tech_list,
+                "fallback_skills": matched_skills[:3] if (edesc and matched_skills) else [],
+            })
+
+        candidates: List[tuple[int, ProjectEvidenceItem]] = []
+        for rec in records:
+            item_matched, seen_item_norm = cls._match_record_skills(
+                rec["evidence_text"], rec["tech_list"], jd_norm_to_display
+            )
+            if not item_matched and not rec["fallback_skills"]:
+                continue
+
+            overlap_skills = item_matched or rec["fallback_skills"]
+            req_hits = sum(1 for n in seen_item_norm if n in req_norm_set)
+            req_ref = ", ".join(overlap_skills[:3]) if overlap_skills else ", ".join((job.required_skills or [job.title])[:2])
+            if rec["source_type"] == "project":
+                explanation = (
+                    f"Dự án '{rec['source_name']}' đã trực tiếp vận dụng {req_ref}, "
+                    f"chứng minh năng lực triển khai thực tế sát với yêu cầu vị trí {job.title} tại {job.company}."
+                )
+            else:
+                explanation = (
+                    f"Kinh nghiệm ở vai trò {rec['source_name']} cung cấp nền tảng thực chiến về {req_ref}, "
+                    f"phù hợp để đảm nhận công việc {job.title} tại {job.company}."
+                )
+            candidates.append((
+                req_hits * 10 + len(item_matched),
+                ProjectEvidenceItem(
+                    source_type=rec["source_type"],
+                    source_name=rec["source_name"],
+                    matched_skills=overlap_skills[:6],
+                    jd_requirement=req_ref,
+                    alignment_explanation=explanation,
+                ),
+            ))
+
+        candidates.sort(key=lambda pair: pair[0], reverse=True)
+        return [item for _, item in candidates[:5]]
+
+    @classmethod
+    def _build_deterministic_talking_points(
+        cls,
+        profile: Optional[CandidateProfile],
+        job: Job,
+        matched_req: List[str],
+        matched_pref: List[str],
+        evidence_items: List[ProjectEvidenceItem],
+    ) -> List[str]:
+        """Generate 2–3 grounded interview talking points anchored to real projects/experiences."""
+        points: List[str] = []
+        for ev in evidence_items[:2]:
+            skills_txt = ", ".join(ev.matched_skills[:3]) if ev.matched_skills else ev.jd_requirement
+            if ev.source_type == "project":
+                points.append(
+                    f"Trình bày kiến trúc và các quyết định kỹ thuật trong dự án '{ev.source_name}' khi sử dụng {skills_txt} để giải quyết bài toán của {job.company}."
+                )
+            else:
+                points.append(
+                    f"Nhấn mạnh bài học thực tế từ vai trò '{ev.source_name}' với {skills_txt} và cách bạn áp dụng vào vị trí {job.title}."
+                )
+
+        strong_skills = (matched_req + matched_pref)[:4]
+        if strong_skills and len(points) < 3:
+            points.append(
+                f"Chuẩn bị ví dụ cụ thể (tình huống - hành động - kết quả) cho các kỹ năng trọng tâm: {', '.join(strong_skills)}."
+            )
+        if len(points) < 2:
+            points.append(
+                f"Nêu rõ định hướng đóng góp nhanh trong 30-60 ngày đầu ở vị trí {job.title} tại {job.company}."
+            )
+        return points[:3]
+
+    @classmethod
+    def _build_bridge_for_skill(
+        cls,
+        missing_skill: str,
+        user_skills_raw: List[str],
+        profile: Optional[CandidateProfile],
+        job: Job,
+        sibling_user_skill: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Build personalized bridge learning path strictly grounded in candidate's existing skills."""
+        norm_missing = _normalize_skill(missing_skill)
+        knowledge = SKILL_BRIDGE_KNOWLEDGE.get(norm_missing)
+
+        existing_foundation: List[str] = []
+        seen_foundation_norm: Set[str] = set()
+
+        if knowledge:
+            foundation_norms = {_normalize_skill(f) for f in knowledge["foundations"]}
+            for raw_s in user_skills_raw:
+                rn = _normalize_skill(raw_s)
+                if rn in foundation_norms and rn not in seen_foundation_norm:
+                    seen_foundation_norm.add(rn)
+                    existing_foundation.append(raw_s)
+
+        if sibling_user_skill:
+            sn = _normalize_skill(sibling_user_skill)
+            if sn not in seen_foundation_norm:
+                seen_foundation_norm.add(sn)
+                existing_foundation.append(sibling_user_skill)
+
+        if not existing_foundation and user_skills_raw:
+            for raw_s in user_skills_raw[:2]:
+                rn = _normalize_skill(raw_s)
+                if rn not in seen_foundation_norm:
+                    seen_foundation_norm.add(rn)
+                    existing_foundation.append(raw_s)
+
+        anchor_name = "dự án cá nhân hiện tại"
+        if profile:
+            if profile.projects and isinstance(profile.projects[0], dict) and profile.projects[0].get("name"):
+                anchor_name = str(profile.projects[0]["name"]).strip()
+            elif profile.experiences and isinstance(profile.experiences[0], dict):
+                exp0 = profile.experiences[0]
+                role0 = str(exp0.get("role") or exp0.get("position") or "vị trí gần nhất").strip()
+                comp0 = str(exp0.get("company") or "").strip()
+                anchor_name = f"{role0} tại {comp0}" if comp0 else role0
+
+        foundation_str = ", ".join(existing_foundation) if existing_foundation else "nền tảng kỹ thuật hiện có"
+        if knowledge:
+            bridge_strategy = f"Từ nền tảng {foundation_str}: {knowledge['strategy']}"
+            upgrade_suggestion = knowledge["upgrade"].format(anchor_name=anchor_name)
+        else:
+            bridge_strategy = (
+                f"Kết nối tư duy từ {foundation_str} để nắm vững kiến trúc cốt lõi và thực hành {missing_skill} "
+                f"theo bối cảnh bài toán của {job.company}."
+            )
+            upgrade_suggestion = (
+                f"Bổ sung 1 module thử nghiệm áp dụng {missing_skill} trực tiếp vào '{anchor_name}'."
+            )
+
+        return {
+            "existing_foundation": existing_foundation,
+            "bridge_strategy": bridge_strategy,
+            "project_upgrade_suggestion": upgrade_suggestion,
+        }
+
+    @classmethod
+    def _build_capstone_project_idea(
+        cls,
+        profile: Optional[CandidateProfile],
+        job: Job,
+        critical_gaps: List[SkillGapItem],
+        important_gaps: List[SkillGapItem],
+    ) -> str:
+        """Suggest a concrete capstone project or upgrade to existing project covering top 2–3 missing skills."""
+        priority_skills = [g.skill for g in (critical_gaps + important_gaps)[:3]]
+        skills_text = ", ".join(priority_skills) if priority_skills else ", ".join((job.required_skills or ["hệ thống"])[:2])
+
+        if profile and profile.projects and isinstance(profile.projects[0], dict) and profile.projects[0].get("name"):
+            anchor_project = str(profile.projects[0]["name"]).strip()
+            return (
+                f"Nâng cấp trực tiếp dự án '{anchor_project}' bằng cách tích hợp {skills_text} "
+                f"kèm bộ kiểm thử tự động và tài liệu kiến trúc để đáp ứng bài toán thực tế cho vị trí {job.title} tại {job.company}."
+            )
+
+        role_ref = (
+            profile.target_roles[0]
+            if profile and profile.target_roles
+            else job.title
+        )
+        return (
+            f"Xây dựng dự án thực hành chuẩn production cho định hướng {role_ref}, tích hợp đồng bộ {skills_text} "
+            f"để chứng minh năng lực sẵn sàng cho vị trí {job.title} tại {job.company}."
+        )
+
+    @classmethod
+    def _compute_growth_skills(
+        cls,
+        job: Job,
+        user_skill_dtos: Dict[str, Any],
+        user_skills_raw: List[str],
+        db: Optional[Session] = None,
+    ) -> List[str]:
+        """
+        Determine growth_skills for a job:
+          - job.preferred_skills (not already exact matched by user, or preferred bonus skills)
+          - missing skills from required_skills & deep JD scan that can be bridged from user's foundation
+            (via SKILL_BRIDGE_KNOWLEDGE or Tier-3 sibling match).
+        """
+        user_norm_set = set(user_skill_dtos.keys()) | {_normalize_skill(s) for s in user_skills_raw}
+        growth: List[str] = []
+        seen_norm: Set[str] = set()
+
+        def _add_growth(skill_label: str) -> None:
+            norm = _normalize_skill(skill_label)
+            if norm and norm not in seen_norm:
+                seen_norm.add(norm)
+                growth.append(skill_label)
+
+        # 1. Preferred skills from JD that offer skill expansion
+        for s in (job.preferred_skills or []):
+            m_res = TaxonomyService.match_skill_hierarchical(s, user_skill_dtos, db=db)
+            if m_res.match_tier != "exact":
+                _add_growth(s)
+
+        # 2. Missing required skills & deep JD skills that are bridgeable from user's existing skills
+        deep_skills = cls._extract_deep_jd_skills(job, db=db)
+        candidate_missing = list(job.required_skills or []) + deep_skills
+        for s in candidate_missing:
+            m_res = TaxonomyService.match_skill_hierarchical(s, user_skill_dtos, db=db)
+            if m_res.match_tier in {"exact", "umbrella"}:
+                continue
+            norm_s = _normalize_skill(s)
+            knowledge = SKILL_BRIDGE_KNOWLEDGE.get(norm_s)
+            has_bridge_foundation = bool(
+                knowledge and any(_normalize_skill(f) in user_norm_set for f in knowledge["foundations"])
+            )
+            if m_res.match_tier == "sibling" or has_bridge_foundation:
+                _add_growth(s)
+
+        return growth
+
+    @classmethod
+    def _build_tradeoff_insight(
+        cls,
+        ranking: List[JobComparisonItem],
+        missing_req_counts: Dict[uuid.UUID, int],
+    ) -> CareerTradeoffInsight:
+        """Construct strategic trade-off comparison between Best Immediate Fit and Best Long-Term Growth."""
+        best_fit = max(
+            ranking,
+            key=lambda x: (x.score, -missing_req_counts.get(x.job_id, 0)),
+        )
+        best_growth = max(
+            ranking,
+            key=lambda x: (len(x.growth_skills) * 12 + x.score * 0.5, len(x.growth_skills), x.score),
+        )
+
+        fit_reason = (
+            f"Vị trí {best_fit.job_title} tại {best_fit.company} đạt điểm phù hợp cao nhất ({best_fit.score}%) "
+            f"với xác suất trúng tuyển ngắn hạn mức '{best_fit.immediate_win_probability}'."
+        )
+        if best_growth.growth_skills:
+            growth_reason = (
+                f"Vị trí {best_growth.job_title} tại {best_growth.company} mở ra cơ hội mở rộng {len(best_growth.growth_skills)} "
+                f"kỹ năng phát triển ({', '.join(best_growth.growth_skills[:4])}), tạo đòn bẩy nâng tầm hồ sơ dài hạn."
+            )
+        else:
+            growth_reason = (
+                f"Vị trí {best_growth.job_title} tại {best_growth.company} mang lại sự cân bằng tốt nhất giữa mức độ phù hợp "
+                f"({best_growth.score}%) và dư địa phát triển chuyên môn."
+            )
+
+        strategy: List[str] = [
+            f"1. Nộp hồ sơ ngay cho vị trí '{best_fit.job_title}' tại {best_fit.company} để tối ưu cơ hội phỏng vấn sớm.",
+        ]
+        if best_growth.job_id != best_fit.job_id:
+            target_growth = ", ".join(best_growth.growth_skills[:3]) or ", ".join(best_growth.key_gaps[:2]) or "kỹ năng mở rộng"
+            strategy.append(
+                f"2. Song song dành 1–2 tuần ôn tập và nâng cấp dự án mẫu với {target_growth} để bứt phá sang vị trí '{best_growth.job_title}' tại {best_growth.company}."
+            )
+        else:
+            strategy.append(
+                f"2. Tập trung hoàn thiện portfolio và chuẩn bị phỏng vấn chuyên sâu xoay quanh {best_fit.job_title} tại {best_fit.company}."
+            )
+
+        return CareerTradeoffInsight(
+            best_immediate_fit_job_id=best_fit.job_id,
+            best_immediate_fit_title=f"{best_fit.job_title} ({best_fit.company})",
+            best_immediate_fit_reason=fit_reason,
+            best_long_term_growth_job_id=best_growth.job_id,
+            best_long_term_growth_title=f"{best_growth.job_title} ({best_growth.company})",
+            best_long_term_growth_reason=growth_reason,
+            application_strategy=strategy,
+        )
+
+    @classmethod
     def analyze_match(
         cls,
         db: Session,
         user_id: uuid.UUID,
-        job_id: uuid.UUID
+        job_id: uuid.UUID,
+        llm_provider: Any = None,
     ) -> MatchAnalysisResponse:
         """
         AG-12: Analyze match between candidate profile and a specific job.
-        Calculates Match Score (0-100), matched/missing skills, strengths, and actionable advice.
+        Calculates deterministic Match Score (0-100), extracts grounded Evidence Map,
+        and optionally enriches semantic reasoning via Tier-2 Structured LLM.
         """
         job = db.query(Job).filter(Job.id == job_id).first()
         if not job:
@@ -184,8 +751,14 @@ class AnalysisService:
         else:
             fit_level = "ÍT PHÙ HỢP"
 
-        # 3. Strengths highlights
-        strengths = []
+        # 3. Grounded Evidence Mapping & Talking Points
+        evidence_mappings = cls._extract_evidence_from_profile(profile, job, matched_skills, db=db)
+        interview_talking_points = cls._build_deterministic_talking_points(
+            profile, job, matched_req, matched_pref, evidence_mappings
+        )
+
+        # 4. Strengths highlights (referencing grounded projects/experiences when available)
+        strengths: List[str] = []
         if matched_req:
             strengths.append(f"Kỹ năng bắt buộc đáp ứng tốt: {', '.join(matched_req[:4])}.")
         if matched_pref:
@@ -193,13 +766,17 @@ class AnalysisService:
         strengths.extend(umbrella_notes[:2])
         if role_score >= 8:
             strengths.append(f"Định hướng chức danh '{job.title}' hoàn toàn trùng khớp với mục tiêu nghề nghiệp của bạn.")
-        if profile and profile.projects:
+        if evidence_mappings:
+            strengths.append(
+                f"Bằng chứng thực tế từ {evidence_mappings[0].source_name} chứng minh năng lực triển khai {', '.join(evidence_mappings[0].matched_skills[:3])}."
+            )
+        elif profile and profile.projects:
             strengths.append("Hồ sơ có dự án thực tế chứng minh năng lực triển khai sản phẩm.")
         if not strengths:
             strengths.append("Nền tảng học vấn và định hướng phù hợp để tiếp cận vị trí này.")
 
-        # 4. Skill gaps summary
-        skill_gaps = []
+        # 5. Skill gaps summary
+        skill_gaps: List[str] = []
         if missing_req:
             skill_gaps.append(f"Thiếu các kỹ năng bắt buộc: {', '.join(missing_req)}.")
         if missing_pref:
@@ -208,13 +785,45 @@ class AnalysisService:
         if not skill_gaps:
             skill_gaps.append("Hồ sơ đã đáp ứng đầy đủ các từ khóa kỹ năng chính trong bài đăng.")
 
-        # 5. Tailored advice
+        # 6. Tailored advice
         if final_score >= 80:
             advice = f"Bạn là ứng viên sáng giá cho vị trí {job.title} tại {job.company}! Hãy tự tin nộp đơn và làm nổi bật các dự án thực tế liên quan đến {', '.join(matched_req[:3])}."
         elif final_score >= 60:
             advice = f"Hồ sơ của bạn khá cạnh tranh. Để nâng cao tỷ lệ trúng tuyển, hãy bổ sung một dự án nhỏ thực hành với {', '.join(missing_req[:2]) or 'các công nghệ cốt lõi'} trước khi phỏng vấn."
         else:
             advice = f"Vị trí này đòi hỏi thêm kinh nghiệm về {', '.join(missing_req[:3])}. Khuyến nghị bạn dành thời gian ôn tập kỹ thuật hoặc lưu bài đăng để theo dõi trong tương lai."
+
+        analysis_tier = "hybrid_deterministic"
+
+        # Tier-2 Optional Grounded LLM Enrichment
+        sys_prompt = (
+            "Bạn là chuyên gia phân tích tuyển dụng kỹ thuật. Dựa STRICTLY vào hồ sơ ứng viên và kết quả khớp kỹ năng Tầng 1 dưới đây, "
+            "hãy diễn giải sâu sự liên kết giữa dự án/kinh nghiệm thật của ứng viên với bài toán trong JD và gợi ý các điểm nhấn phỏng vấn. "
+            "Tuyệt đối không bịa đặt kỹ năng, dự án hoặc công ty không có trong dữ liệu đầu vào."
+        )
+        user_prompt = (
+            f"Công việc: {job.title} tại {job.company}\n"
+            f"Mô tả JD: {job.description or ''}\n"
+            f"Điểm phù hợp cố định: {final_score}% ({fit_level})\n"
+            f"Kỹ năng khớp: {matched_skills}\n"
+            f"Kỹ năng thiếu: {missing_skills}\n"
+            f"Dự án thật trong hồ sơ: {profile.projects if profile else []}\n"
+            f"Kinh nghiệm thật trong hồ sơ: {profile.experiences if profile else []}\n"
+            f"Evidence baseline: {[e.model_dump() for e in evidence_mappings]}"
+        )
+        enriched = cls._enrich_with_llm(StructuredMatchInsight, sys_prompt, user_prompt, llm_provider=llm_provider)
+        if enriched is not None:
+            if getattr(enriched, "strengths", None):
+                strengths = list(enriched.strengths)
+            if getattr(enriched, "skill_gaps", None):
+                skill_gaps = list(enriched.skill_gaps)
+            if getattr(enriched, "advice", None):
+                advice = str(enriched.advice)
+            if getattr(enriched, "evidence_mappings", None):
+                evidence_mappings = list(enriched.evidence_mappings)
+            if getattr(enriched, "interview_talking_points", None):
+                interview_talking_points = list(enriched.interview_talking_points)
+            analysis_tier = "hybrid_llm"
 
         return MatchAnalysisResponse(
             job_id=job.id,
@@ -228,6 +837,9 @@ class AnalysisService:
             strengths=strengths,
             skill_gaps=skill_gaps,
             advice=advice,
+            evidence_mappings=evidence_mappings,
+            interview_talking_points=interview_talking_points,
+            analysis_tier=analysis_tier,
         )
 
     @classmethod
@@ -235,20 +847,23 @@ class AnalysisService:
         cls,
         db: Session,
         user_id: uuid.UUID,
-        job_id: uuid.UUID
+        job_id: uuid.UUID,
+        llm_provider: Any = None,
     ) -> SkillGapAnalysisResponse:
         """
-        AG-13: Deep-dive Skill Gap Analysis.
-        Categorizes missing skills into Critical, Important, and Nice-to-have gaps with concrete action plans.
+        AG-13: Deep-dive Skill Gap Analysis with Personalized Bridge Learning Path & Capstone Idea.
+        Categorizes missing skills into Critical, Important, and Nice-to-have gaps with concrete bridge strategies.
         """
-        match_data = cls.analyze_match(db, user_id, job_id)
+        match_data = cls.analyze_match(db, user_id, job_id, llm_provider=None)
         job = db.query(Job).filter(Job.id == job_id).first()
         profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == user_id).first()
         TaxonomyService.ensure_initialized(db)
+        user_skills_raw = cls._get_raw_profile_skills(profile)
         user_skill_dtos = TaxonomyService.build_user_skill_dtos(
             profile.skills if profile and profile.skills else [],
             db=db,
         )
+        user_norm_to_raw = {_normalize_skill(s): s for s in user_skills_raw}
 
         req_skills = job.required_skills or []
         pref_skills = job.preferred_skills or []
@@ -266,7 +881,9 @@ class AnalysisService:
             if m_res.match_tier in {"exact", "umbrella"}:
                 continue
             elif m_res.match_tier == "sibling":
-                # Downgrade from Critical to Important thanks to Sibling Tech Equivalence (0.70)
+                bridge = cls._build_bridge_for_skill(
+                    s, user_skills_raw, profile, job, sibling_user_skill=m_res.matched_user_skill
+                )
                 important_gaps.append(SkillGapItem(
                     skill=s,
                     importance=f"Important (Chuyển đổi nhanh từ {m_res.matched_user_skill})",
@@ -277,35 +894,51 @@ class AnalysisService:
                     recommendation=(
                         f"Áp dụng tư duy từ {m_res.matched_user_skill} để thực hành chuyển đổi sang {s} trong 2–3 ngày."
                     ),
+                    existing_foundation=bridge["existing_foundation"],
+                    bridge_strategy=bridge["bridge_strategy"],
+                    project_upgrade_suggestion=bridge["project_upgrade_suggestion"],
                 ))
             else:
-                trend_tag = " [Công nghệ xu hướng]" if m_res.is_hot_tech else ""
+                bridge = cls._build_bridge_for_skill(s, user_skills_raw, profile, job)
                 critical_gaps.append(SkillGapItem(
                     skill=s,
                     importance="Critical (Bắt buộc)",
-                    reason=f"Nhà tuyển dụng {job.company} yêu cầu bắt buộc kỹ năng này trong vòng sơ loại CV.{trend_tag}",
+                    reason=f"Nhà tuyển dụng {job.company} yêu cầu bắt buộc kỹ năng này trong vòng sơ loại CV.",
                     recommendation=f"Học nhanh cú pháp/kiến trúc cốt lõi của {s} và xây dựng 1 module bài tập thực hành.",
+                    existing_foundation=bridge["existing_foundation"],
+                    bridge_strategy=bridge["bridge_strategy"],
+                    project_upgrade_suggestion=bridge["project_upgrade_suggestion"],
                 ))
 
-        # 2. Scan job description prose against full In-Memory Open Taxonomy Cache (hot_tech prioritized)
-        for scanned_dto in TaxonomyService.scan_text_for_skills(job.description or "", db=db):
-            if scanned_dto.canonical_name in seen_canonical_in_req_or_pref:
+        # 2. Deep scan job description prose using EXTENDED_TECH_KEYWORDS & Open Taxonomy Cache
+        for scanned_skill in cls._extract_deep_jd_skills(job, db=db):
+            scanned_norm = _normalize_skill(scanned_skill)
+            if scanned_norm in seen_canonical_in_req_or_pref:
                 continue
-            m_res = TaxonomyService.match_skill_hierarchical(scanned_dto.display_name, user_skill_dtos, db=db)
+            m_res = TaxonomyService.match_skill_hierarchical(scanned_skill, user_skill_dtos, db=db)
             if m_res.match_tier in {"exact", "umbrella"}:
                 continue
-            seen_canonical_in_req_or_pref.add(scanned_dto.canonical_name)
-            trend_note = " (Hot Tech)" if scanned_dto.is_hot_tech else ""
+            seen_canonical_in_req_or_pref.add(scanned_norm)
+            bridge = cls._build_bridge_for_skill(
+                scanned_skill,
+                user_skills_raw,
+                profile,
+                job,
+                sibling_user_skill=m_res.matched_user_skill if m_res.match_tier == "sibling" else None,
+            )
             important_gaps.append(SkillGapItem(
-                skill=scanned_dto.display_name,
-                importance=f"Important (Quan trọng{trend_note})",
-                reason=f"Công nghệ thuộc nhóm '{scanned_dto.category_title}' được đề cập trực tiếp trong phần mô tả công việc (JD).",
-                recommendation=f"Tìm hiểu cách tích hợp {scanned_dto.display_name} vào dự án hiện tại của bạn.",
+                skill=scanned_skill,
+                importance="Important (Quan trọng)",
+                reason=f"Công nghệ '{scanned_skill}' ({m_res.category_title}) được đề cập trực tiếp trong phần mô tả công việc (JD).",
+                recommendation=f"Tìm hiểu cách tích hợp {scanned_skill} vào dự án hiện tại của bạn.",
+                existing_foundation=bridge["existing_foundation"],
+                bridge_strategy=bridge["bridge_strategy"],
+                project_upgrade_suggestion=bridge["project_upgrade_suggestion"],
             ))
 
         # 3. Analyze preferred skills
         recorded_skills_norm = {
-            TaxonomyService.resolve_skill(g.skill, allow_ai_learning=False).canonical_name
+            _normalize_skill(g.skill)
             for g in (critical_gaps + important_gaps)
         }
         for s in pref_skills:
@@ -313,12 +946,16 @@ class AnalysisService:
             seen_canonical_in_req_or_pref.add(m_res.jd_canonical)
             if m_res.match_tier in {"exact", "umbrella"}:
                 continue
-            if m_res.jd_canonical not in recorded_skills_norm:
+            if _normalize_skill(s) not in recorded_skills_norm and m_res.jd_canonical not in recorded_skills_norm:
+                bridge = cls._build_bridge_for_skill(s, user_skills_raw, profile, job)
                 nice_to_have_gaps.append(SkillGapItem(
                     skill=s,
                     importance="Nice-to-have (Điểm cộng)",
                     reason="Kỹ năng ưu tiên giúp hồ sơ của bạn nổi bật hơn so với các ứng viên khác.",
                     recommendation=f"Xem qua tài liệu chính thức và nắm các khái niệm cơ bản của {s}.",
+                    existing_foundation=bridge["existing_foundation"],
+                    bridge_strategy=bridge["bridge_strategy"],
+                    project_upgrade_suggestion=bridge["project_upgrade_suggestion"],
                 ))
 
         # Estimate readiness timeline
@@ -332,15 +969,71 @@ class AnalysisService:
         else:
             readiness_timeline = "Lộ trình đào tạo dài hạn (1 - 2 tháng)"
 
-        # Action plan steps
-        action_plan = []
+        # Action plan steps & capstone project idea
+        action_plan: List[str] = []
         if critical_gaps:
             skills_str = ", ".join([g.skill for g in critical_gaps[:3]])
             action_plan.append(f"1. Tập trung tối đa vào kỹ năng cốt lõi: {skills_str}.")
         if important_gaps:
-            action_plan.append("2. Bổ sung các công cụ triển khai hệ thống (Docker, CI/CD, Database Indexing) vào portfolio.")
-        action_plan.append(f"3. Cập nhật CV với các từ khóa kỹ năng đã ôn tập và đồng bộ lại vào Candidate Profile.")
-        action_plan.append(f"4. Nộp đơn ứng tuyển tại {job.company} và chuẩn bị các câu hỏi tình huống thực chiến.")
+            imp_str = ", ".join([g.skill for g in important_gaps[:3]])
+            action_plan.append(f"2. Học bắc cầu các công cụ mở rộng ({imp_str}) dựa trên kỹ năng nền tảng hiện có.")
+        action_plan.append("3. Cập nhật CV với các từ khóa kỹ năng đã thực hành và đồng bộ lại vào Candidate Profile.")
+        action_plan.append(f"4. Nộp đơn ứng tuyển tại {job.company} và chuẩn bị câu chuyện nâng cấp dự án khi phỏng vấn.")
+
+        capstone_project_idea = cls._build_capstone_project_idea(profile, job, critical_gaps, important_gaps)
+        analysis_tier = "hybrid_deterministic"
+
+        # Tier-2 Optional Grounded LLM Enrichment
+        sys_prompt = (
+            "Bạn là cố vấn lộ trình nghề nghiệp kỹ thuật. Dựa vào danh sách kỹ năng hiện có và dự án thật của ứng viên, "
+            "hãy tinh chỉnh chiến lược học bắc cầu (bridge_strategy), gợi ý nâng cấp dự án hiện có và capstone_project_idea. "
+            "Tuyệt đối chỉ đưa kỹ năng thật sự tồn tại trong danh sách kỹ năng ứng viên vào existing_foundation."
+        )
+        all_gaps_summary = [
+            {"skill": g.skill, "importance": g.importance, "existing_foundation": g.existing_foundation}
+            for g in (critical_gaps + important_gaps + nice_to_have_gaps)
+        ]
+        user_prompt = (
+            f"Công việc: {job.title} tại {job.company}\n"
+            f"Kỹ năng ứng viên sở hữu: {user_skills_raw}\n"
+            f"Dự án thật trong hồ sơ: {profile.projects if profile else []}\n"
+            f"Danh sách khoảng cách kỹ năng: {all_gaps_summary}\n"
+            f"Ý tưởng Capstone nền tảng: {capstone_project_idea}"
+        )
+        enriched = cls._enrich_with_llm(StructuredSkillGapInsight, sys_prompt, user_prompt, llm_provider=llm_provider)
+        if enriched is not None:
+            bridge_map = {
+                _normalize_skill(b.skill): b
+                for b in (getattr(enriched, "bridge_items", None) or [])
+                if getattr(b, "skill", None)
+            }
+            for gap_item in (critical_gaps + important_gaps + nice_to_have_gaps):
+                b = bridge_map.get(_normalize_skill(gap_item.skill))
+                if not b:
+                    continue
+                if getattr(b, "reason", None):
+                    gap_item.reason = b.reason
+                if getattr(b, "recommendation", None):
+                    gap_item.recommendation = b.recommendation
+                if getattr(b, "bridge_strategy", None):
+                    gap_item.bridge_strategy = b.bridge_strategy
+                if getattr(b, "project_upgrade_suggestion", None):
+                    gap_item.project_upgrade_suggestion = b.project_upgrade_suggestion
+                # Grounded guard: only retain LLM-returned foundations that exist in candidate's profile
+                if getattr(b, "existing_foundation", None):
+                    verified_foundations = [
+                        user_norm_to_raw[_normalize_skill(f)]
+                        for f in b.existing_foundation
+                        if _normalize_skill(f) in user_norm_to_raw
+                    ]
+                    if verified_foundations:
+                        gap_item.existing_foundation = verified_foundations
+
+            if getattr(enriched, "capstone_project_idea", None):
+                capstone_project_idea = str(enriched.capstone_project_idea)
+            if getattr(enriched, "action_plan", None):
+                action_plan = list(enriched.action_plan)
+            analysis_tier = "hybrid_llm"
 
         return SkillGapAnalysisResponse(
             job_id=job.id,
@@ -352,6 +1045,8 @@ class AnalysisService:
             important_gaps=important_gaps,
             nice_to_have_gaps=nice_to_have_gaps,
             action_plan=action_plan,
+            capstone_project_idea=capstone_project_idea,
+            analysis_tier=analysis_tier,
         )
 
     @classmethod
@@ -359,23 +1054,54 @@ class AnalysisService:
         cls,
         db: Session,
         user_id: uuid.UUID,
-        job_ids: List[uuid.UUID]
+        job_ids: List[uuid.UUID],
+        llm_provider: Any = None,
     ) -> JobComparisonResponse:
         """
-        AG-14: Multi-Job Comparative Evaluation.
-        Compares 2 to 5 job postings side-by-side against candidate profile.
+        AG-14: Multi-Job Comparative Evaluation with Career Trade-off Matrix.
+        Compares 2 to 5 job postings side-by-side evaluating Immediate Fit vs Long-Term Growth.
         """
         if len(job_ids) < 2:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Vui lòng cung cấp ít nhất 2 công việc để so sánh.")
         if len(job_ids) > 5:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Hệ thống chỉ hỗ trợ so sánh tối đa 5 công việc cùng lúc.")
 
+        TaxonomyService.ensure_initialized(db)
+        profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == user_id).first()
+        user_skills_raw = cls._get_raw_profile_skills(profile)
+        user_skill_dtos = TaxonomyService.build_user_skill_dtos(
+            profile.skills if profile and profile.skills else [],
+            db=db,
+        )
+
         items: List[JobComparisonItem] = []
+        missing_req_counts: Dict[uuid.UUID, int] = {}
+
         for jid in job_ids:
             job = db.query(Job).filter(Job.id == jid).first()
             if not job:
                 continue
-            match_res = cls.analyze_match(db, user_id, jid)
+            match_res = cls.analyze_match(db, user_id, jid, llm_provider=None)
+            growth_skills = cls._compute_growth_skills(job, user_skill_dtos, user_skills_raw, db=db)
+
+            req_set = set(job.required_skills or [])
+            missing_req_counts[job.id] = sum(1 for ms in match_res.missing_skills if ms in req_set)
+
+            if match_res.score >= 80:
+                win_prob = "Cao"
+            elif match_res.score >= 60:
+                win_prob = "Khá cao"
+            elif match_res.score >= 45:
+                win_prob = "Trung bình"
+            else:
+                win_prob = "Thấp"
+
+            leverage_note = (
+                f"Mở rộng thêm {len(growth_skills)} kỹ năng phát triển ({', '.join(growth_skills[:3])})."
+                if growth_skills
+                else f"Phù hợp triển khai nhanh với nền tảng hiện có ({match_res.score}% match)."
+            )
+
             items.append(JobComparisonItem(
                 rank=0,  # Will be assigned after sorting
                 job_id=job.id,
@@ -388,30 +1114,60 @@ class AnalysisService:
                 fit_level=match_res.fit_level,
                 key_strengths=match_res.strengths[:2],
                 key_gaps=match_res.skill_gaps[:2],
+                growth_skills=growth_skills,
+                immediate_win_probability=win_prob,
+                career_leverage_note=leverage_note,
             ))
 
         if not items:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy thông tin các công việc được chỉ định.")
 
-        # Sort descending by match score
+        # Sort descending by deterministic match score
         items.sort(key=lambda x: x.score, reverse=True)
         for idx, item in enumerate(items, 1):
             item.rank = idx
 
         best_choice = items[0]
+        tradeoff_analysis = cls._build_tradeoff_insight(items, missing_req_counts)
 
         summary_advice = (
             f"Dựa trên hồ sơ năng lực của bạn, vị trí **#{best_choice.rank} - {best_choice.job_title}** tại **{best_choice.company}** "
-            f"là lựa chọn tối ưu nhất với mức độ phù hợp **{best_choice.score}%** ({best_choice.fit_level}). "
-            f"Bạn nên ưu tiên hoàn thiện hồ sơ và ứng tuyển vị trí này trước, sau đó cân nhắc nộp bổ sung vị trí "
-            f"**#{items[1].rank} - {items[1].job_title}** ({items[1].company}) để tối đa hóa cơ hội việc làm!"
+            f"là lựa chọn phù hợp ngắn hạn tối ưu nhất (**{best_choice.score}%**, {best_choice.fit_level}). "
+            f"Bạn nên ưu tiên nộp hồ sơ cho vị trí này trước, đồng thời cân nhắc đầu tư bổ sung kỹ năng cho vị trí "
+            f"**{tradeoff_analysis.best_long_term_growth_title}** để mở rộng năng lực dài hạn."
         )
+        analysis_tier = "hybrid_deterministic"
+
+        # Tier-2 Optional Grounded LLM Enrichment (ranking & job_id selections stay locked)
+        sys_prompt = (
+            "Bạn là chuyên gia hoạch định chiến lược ứng tuyển. Dựa trên bảng xếp hạng Tầng 1 và lựa chọn "
+            "best_immediate_fit / best_long_term_growth cố định dưới đây, hãy viết phân tích đánh đổi sắc sảo và chiến lược nộp đơn."
+        )
+        user_prompt = (
+            f"Bảng xếp hạng: {[i.model_dump(mode='json') for i in items]}\n"
+            f"Best Immediate Fit (cố định): {tradeoff_analysis.best_immediate_fit_title}\n"
+            f"Best Long-Term Growth (cố định): {tradeoff_analysis.best_long_term_growth_title}\n"
+            f"Kỹ năng ứng viên: {user_skills_raw}"
+        )
+        enriched = cls._enrich_with_llm(StructuredComparisonInsight, sys_prompt, user_prompt, llm_provider=llm_provider)
+        if enriched is not None:
+            if getattr(enriched, "best_immediate_fit_reason", None):
+                tradeoff_analysis.best_immediate_fit_reason = str(enriched.best_immediate_fit_reason)
+            if getattr(enriched, "best_long_term_growth_reason", None):
+                tradeoff_analysis.best_long_term_growth_reason = str(enriched.best_long_term_growth_reason)
+            if getattr(enriched, "application_strategy", None):
+                tradeoff_analysis.application_strategy = list(enriched.application_strategy)
+            if getattr(enriched, "summary_advice", None):
+                summary_advice = str(enriched.summary_advice)
+            analysis_tier = "hybrid_llm"
 
         return JobComparisonResponse(
             total_jobs=len(items),
             best_choice=best_choice,
             ranking=items,
             summary_advice=summary_advice,
+            tradeoff_analysis=tradeoff_analysis,
+            analysis_tier=analysis_tier,
         )
 
     @classmethod

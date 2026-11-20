@@ -126,10 +126,10 @@ def supervisor(state: AgentState) -> Command:
             user_id = state.get("user_id")
             if args.lower() == "all" and user_id:
                 clear_user_long_term_memory(str(user_id))
-                msg_text = "✅ Đã làm mới hoàn toàn cả bộ nhớ phiên (Short-term) và bộ nhớ dài hạn (Long-term)."
+                msg_text = " Đã làm mới hoàn toàn cả bộ nhớ phiên (Short-term) và bộ nhớ dài hạn (Long-term)."
                 prefs_update = {}
             else:
-                msg_text = "✅ Đã làm mới ngữ cảnh hội thoại và bộ lọc tìm kiếm (Bộ nhớ dài hạn vẫn được bảo toàn)."
+                msg_text = " Đã làm mới ngữ cảnh hội thoại và bộ lọc tìm kiếm (Bộ nhớ dài hạn vẫn được bảo toàn)."
                 prefs_update = state.get("user_preferences")
             return Command(
                 goto="responder",

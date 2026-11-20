@@ -1,12 +1,30 @@
+# Python / Backend
 __pycache__/
 *.py[cod]
-
 venv/
 .env/
-
-docs/
-.vscode/
-*.log
 .pytest_cache/
+*.log
+
+# Database & Local Uploads
+*.db
+*.sqlite
+backend/jobagent.db
+chat_history.sqlite
+storage/
+
+# Frontend dependencies & build artifacts
+node_modules/
+*/node_modules/
+dist/
+*/dist/
+.vite/
+*/.vite/
+*.local
+.eslintcache
+
+# Editor & Agent config
+.vscode/
+docs/
 .agents/
 .agents/skills

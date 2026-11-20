@@ -15,6 +15,23 @@ class JobComparisonRequest(BaseModel):
     job_ids: List[uuid.UUID] = Field(..., min_length=2, max_length=5, description="List of 2 to 5 job UUIDs to compare")
 
 
+class ProjectEvidenceItem(BaseModel):
+    source_type: str = Field(..., description="'project' hoặc 'experience'")
+    source_name: str = Field(..., description="Tên dự án hoặc 'Chức danh @ Công ty'")
+    matched_skills: List[str] = Field(default_factory=list, description="Các kỹ năng khớp với JD xuất hiện trong mục này")
+    jd_requirement: str = Field(..., description="Yêu cầu tương ứng trong JD")
+    alignment_explanation: str = Field(..., description="Giải thích cách dự án/kinh nghiệm này đáp ứng bài toán của JD")
+
+
+class StructuredMatchInsight(BaseModel):
+    """Schema dùng cho LLM with_structured_output ở Tầng 2 của analyze_match."""
+    strengths: List[str]
+    skill_gaps: List[str]
+    advice: str
+    evidence_mappings: List[ProjectEvidenceItem] = Field(default_factory=list)
+    interview_talking_points: List[str] = Field(default_factory=list)
+
+
 class MatchAnalysisResponse(BaseModel):
     job_id: uuid.UUID
     job_title: str
@@ -27,6 +44,12 @@ class MatchAnalysisResponse(BaseModel):
     strengths: List[str]
     skill_gaps: List[str]
     advice: str
+    evidence_mappings: List[ProjectEvidenceItem] = Field(default_factory=list)
+    interview_talking_points: List[str] = Field(default_factory=list)
+    analysis_tier: str = Field(
+        default="hybrid_deterministic",
+        description="'hybrid_llm' hoặc 'hybrid_deterministic'"
+    )
 
 
 class SkillGapItem(BaseModel):
@@ -34,6 +57,34 @@ class SkillGapItem(BaseModel):
     importance: str  # Critical, Important, Nice-to-have
     reason: str
     recommendation: str
+    existing_foundation: List[str] = Field(
+        default_factory=list,
+        description="Kỹ năng ứng viên đã có làm nền tảng bắc cầu"
+    )
+    bridge_strategy: Optional[str] = Field(
+        None,
+        description="Chiến lược học bắc cầu từ kỹ năng đã biết sang kỹ năng thiếu"
+    )
+    project_upgrade_suggestion: Optional[str] = Field(
+        None,
+        description="Gợi ý nâng cấp dự án hiện tại bằng kỹ năng này"
+    )
+
+
+class StructuredGapBridgeItem(BaseModel):
+    skill: str
+    reason: str
+    recommendation: str
+    existing_foundation: List[str] = Field(default_factory=list)
+    bridge_strategy: str
+    project_upgrade_suggestion: str
+
+
+class StructuredSkillGapInsight(BaseModel):
+    """Schema dùng cho LLM with_structured_output ở Tầng 2 của analyze_skill_gap."""
+    bridge_items: List[StructuredGapBridgeItem] = Field(default_factory=list)
+    capstone_project_idea: str
+    action_plan: List[str] = Field(default_factory=list)
 
 
 class SkillGapAnalysisResponse(BaseModel):
@@ -46,6 +97,29 @@ class SkillGapAnalysisResponse(BaseModel):
     important_gaps: List[SkillGapItem]
     nice_to_have_gaps: List[SkillGapItem]
     action_plan: List[str]
+    capstone_project_idea: Optional[str] = Field(
+        None,
+        description="Ý tưởng nâng cấp dự án thực tế trong hồ sơ để lấp đầy các lỗ hổng kỹ năng"
+    )
+    analysis_tier: str = Field(default="hybrid_deterministic")
+
+
+class CareerTradeoffInsight(BaseModel):
+    best_immediate_fit_job_id: uuid.UUID
+    best_immediate_fit_title: str
+    best_immediate_fit_reason: str
+    best_long_term_growth_job_id: uuid.UUID
+    best_long_term_growth_title: str
+    best_long_term_growth_reason: str
+    application_strategy: List[str] = Field(default_factory=list)
+
+
+class StructuredComparisonInsight(BaseModel):
+    """Schema dùng cho LLM with_structured_output ở Tầng 2 của compare_multiple_jobs."""
+    best_immediate_fit_reason: str
+    best_long_term_growth_reason: str
+    application_strategy: List[str] = Field(default_factory=list)
+    summary_advice: str
 
 
 class JobComparisonItem(BaseModel):
@@ -60,6 +134,12 @@ class JobComparisonItem(BaseModel):
     fit_level: str
     key_strengths: List[str]
     key_gaps: List[str]
+    growth_skills: List[str] = Field(
+        default_factory=list,
+        description="Kỹ năng ưu tiên và kỹ năng thiếu có thể bắc cầu để mở rộng năng lực"
+    )
+    immediate_win_probability: str = Field(default="Trung bình")
+    career_leverage_note: Optional[str] = None
 
 
 class JobComparisonResponse(BaseModel):
@@ -67,6 +147,8 @@ class JobComparisonResponse(BaseModel):
     best_choice: JobComparisonItem
     ranking: List[JobComparisonItem]
     summary_advice: str
+    tradeoff_analysis: Optional[CareerTradeoffInsight] = None
+    analysis_tier: str = Field(default="hybrid_deterministic")
 
 
 class CVDraftRequest(BaseModel):
