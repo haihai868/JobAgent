@@ -1,5 +1,5 @@
 import uuid
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Path
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.api.deps import get_current_user
@@ -44,7 +44,7 @@ def get_job_detail(
 
 @router.get("/random/{num_job}", response_model=List[JobDetailResponse])
 def get_random_jobs(
-    num_job: int,
+    num_job: int = Path(..., ge=1, le=50),
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_current_user_optional)
 ):

@@ -28,7 +28,7 @@ from .agents.write_db_agent import write_db_agent
 from .agents.clarify_agent import clarify_node
 from .agents.responder import responder
 from .state import AgentState
-from .memory import long_term_store
+from .memory import long_term_store, DEFAULT_MEMORY_DB_PATH
 
 
 builder = StateGraph(AgentState)
@@ -48,7 +48,9 @@ builder.add_edge(START, "supervisor")
 builder.add_edge("responder", END)
 
 # Checkpointer for short-term thread state & Store for cross-thread long-term memory
-conn = sqlite3.connect("chat_history.sqlite", check_same_thread=False)
+conn = sqlite3.connect(DEFAULT_MEMORY_DB_PATH, check_same_thread=False, timeout=30.0)
+conn.execute("PRAGMA journal_mode=WAL;")
+conn.execute("PRAGMA synchronous=NORMAL;")
 memory = SqliteSaver(conn)
 
 # Stateful graph: used when thread_id is provided to persist short-term session state

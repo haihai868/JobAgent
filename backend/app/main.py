@@ -22,11 +22,12 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# Configure CORS to allow frontend (Next.js) interactions
+# Configure CORS strictly from settings (never combine wildcard origin with credentials)
+cors_origins = settings.get_cors_origins()
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Allow all origins in dev; configure specifically for production
-    allow_credentials=True,
+    allow_origins=cors_origins,
+    allow_credentials="*" not in cors_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )

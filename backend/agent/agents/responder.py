@@ -94,7 +94,8 @@ def responder(state: AgentState) -> dict:
                 "session_summary": session_summary,
             }
         else:
-            fallback_msg = "I am sorry, I did not understand your request. Could you please rephrase your question?"
+            logger.error("agent_error thread_user=%s error=%s", state.get("user_id"), error)
+            fallback_msg = f"I am sorry, I did not understand your request or there is an error: {str(error)}"
             return {
                 "messages": [AIMessage(content=fallback_msg, name="responder")],
                 "final_answer": fallback_msg,

@@ -234,41 +234,53 @@ def test_ag18_slash_commands_routing(client):
 
 def test_agent_chat_and_resume_endpoints(client):
     headers, jobs = _setup_candidate_and_jobs(client)
+    thread_id = f"test_th_{uuid.uuid4().hex[:8]}"
 
     # 1. Chat with /help
-    res_help = client.post("/api/v1/agent/chat", json={"query": "/help"}, headers=headers)
+    res_help = client.post("/api/v1/agent/chat", json={"query": "/help", "thread_id": thread_id}, headers=headers)
     assert res_help.status_code == 200
     assert "/search" in res_help.json()["final_answer"]
 
-    # 2. Chat with /match
-    res_match = client.post("/api/v1/agent/chat", json={"query": "/match 1"}, headers=headers)
+    # 2. Chat with /match when search_ctx is empty -> returns fallback picker & seeds search_ctx
+    res_match_pick = client.post("/api/v1/agent/chat", json={"query": "/match 1", "thread_id": thread_id}, headers=headers)
+    assert res_match_pick.status_code == 200
+    pick_body = res_match_pick.json()
+    assert pick_body["fit_analysis"] is None
+    assert pick_body["job_picker"] is not None
+    assert pick_body["job_picker"]["picker_source"] == "random"
+    assert len(pick_body["search_context_jobs"]) >= 2
+
+    # Subsequent /match 1 on the same thread executes fit_analysis on the seeded job #1
+    res_match = client.post("/api/v1/agent/chat", json={"query": "/match 1", "thread_id": thread_id}, headers=headers)
     assert res_match.status_code == 200
-    assert "fit_analysis" in res_match.json()
+    assert res_match.json()["fit_analysis"] is not None
     assert res_match.json()["fit_analysis"]["score"] > 0
 
     # 3. Chat with /gap
-    res_gap = client.post("/api/v1/agent/chat", json={"query": "/gap 1"}, headers=headers)
+    res_gap = client.post("/api/v1/agent/chat", json={"query": "/gap 1", "thread_id": thread_id}, headers=headers)
     assert res_gap.status_code == 200
-    assert "skill_gap_analysis" in res_gap.json()
+    assert res_gap.json()["skill_gap_analysis"] is not None
 
     # 4. Chat with /compare
-    res_cmp = client.post("/api/v1/agent/chat", json={"query": "/compare 1, 2"}, headers=headers)
+    res_cmp = client.post("/api/v1/agent/chat", json={"query": "/compare 1, 2", "thread_id": thread_id}, headers=headers)
     assert res_cmp.status_code == 200
-    assert "job_comparison" in res_cmp.json()
+    assert res_cmp.json()["job_comparison"] is not None
 
-    # 5. Chat with /cv
-    res_cv = client.post("/api/v1/agent/chat", json={"query": "/cv Kỹ sư Python"}, headers=headers)
+    # 5. Chat with /cv stays strictly independent from jobs
+    res_cv = client.post("/api/v1/agent/chat", json={"query": "/cv Kỹ sư Python", "thread_id": thread_id}, headers=headers)
     assert res_cv.status_code == 200
-    assert "cv_draft" in res_cv.json()
+    assert res_cv.json()["cv_draft"] is not None
+    assert res_cv.json()["cv_draft"]["target_job_title"] is None
 
     # 6. Chat with mutation triggering pending_action
-    res_save = client.post("/api/v1/agent/chat", json={"query": "Lưu job 1 giúp tôi"}, headers=headers)
+    res_save = client.post("/api/v1/agent/chat", json={"query": "Lưu job 1 giúp tôi", "thread_id": thread_id}, headers=headers)
     assert res_save.status_code == 200
-    assert "pending_action" in res_save.json()
+    assert res_save.json()["pending_action"] is not None
     assert res_save.json()["pending_action"]["tool_name"] == "save_job"
+    assert res_save.json()["pending_action"]["args"]["job_id"] == pick_body["search_context_jobs"][0]["id"]
 
     # 7. Resume action
-    res_resume = client.post("/api/v1/agent/resume", json={"thread_id": "test_th_1", "resume_value": True}, headers=headers)
+    res_resume = client.post("/api/v1/agent/resume", json={"thread_id": thread_id, "resume_value": True}, headers=headers)
     assert res_resume.status_code == 200
     assert "final_answer" in res_resume.json()
 
@@ -604,6 +616,483 @@ def test_imp14b_llm_failure_graceful_fallback(client, db_session):
     assert cmp_res.analysis_tier == "hybrid_deterministic"
     assert cmp_res.tradeoff_analysis is not None
     assert len(cmp_res.tradeoff_analysis.application_strategy) >= 2
+
+
+def test_imp23_single_llm_call_and_structured_artifact_passthrough(client, db_session):
+    """
+    IMP-23: Verify FastPassthroughAnalysisAgent makes only 1 LLM call (no 2nd synthesis call)
+    and attaches fit_analysis, skill_gap_analysis, job_comparison, cv_draft directly to AgentState.
+    """
+    from unittest.mock import MagicMock, patch
+    from langchain_core.messages import AIMessage
+    from agent.agents.analysis_agent import analysis_node
+
+    _, uid = _create_user_with_rich_profile(client, db_session)
+    job_1 = Job(
+        source="TestSeed",
+        external_id=f"imp23_1_{uuid.uuid4().hex[:6]}",
+        title="Backend Python Lead",
+        company="PassthroughCorp",
+        location="Hanoi",
+        employment_type="Full-time",
+        is_remote=True,
+        description="Build FastAPI and PostgreSQL services with Docker.",
+        required_skills=["Python", "FastAPI", "Docker"],
+        preferred_skills=["Kubernetes"],
+    )
+    job_2 = Job(
+        source="TestSeed",
+        external_id=f"imp23_2_{uuid.uuid4().hex[:6]}",
+        title="Platform Engineer",
+        company="CloudMatrix",
+        location="Ho Chi Minh City",
+        employment_type="Full-time",
+        is_remote=False,
+        description="Operate Kubernetes and Redis clusters.",
+        required_skills=["Python", "Kubernetes", "Redis"],
+        preferred_skills=[],
+    )
+    db_session.add_all([job_1, job_2])
+    db_session.commit()
+
+    base_state = {
+        "messages": [HumanMessage(content="Đánh giá mức độ phù hợp và lỗ hổng kỹ năng cho job 1")],
+        "user_id": str(uid),
+        "user_query": "Đánh giá mức độ phù hợp và lỗ hổng kỹ năng cho job 1",
+        "search_ctx": {"result_job_ids": [str(job_1.id), str(job_2.id)], "source": "user"},
+        "job_picker_options": None,
+        "fit_analysis": None,
+        "skill_gap_analysis": None,
+        "job_comparison": None,
+        "cv_draft": None,
+        "hops": 1,
+        "is_multi_intent": False,
+        "error": None,
+        "missing_fields": [],
+        "next": "analysis",
+        "pending_action": None,
+        "hitl_confirmed": None,
+        "session_summary": None,
+        "user_preferences": None,
+        "thread_id": f"th_imp23_{uuid.uuid4().hex[:8]}",
+        "final_answer": None,
+    }
+
+    # Mock 1st LLM call returning tool_calls for both match and skill gap
+    mock_llm = MagicMock()
+    mock_llm.invoke.return_value = AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": "analyze_candidate_job_match",
+                "args": {"job_id": str(job_1.id)},  # user_id auto-filled from context
+                "id": "tc_match_1",
+            },
+            {
+                "name": "analyze_job_skill_gap",
+                "args": {"user_id": str(uid), "job_id": str(job_1.id)},
+                "id": "tc_gap_1",
+            },
+        ],
+    )
+
+    with patch("agent.agents.analysis_agent.analysis_llm", mock_llm):
+        cmd = analysis_node(base_state, {})
+
+    # Assert strictly 1 LLM call (no 2nd synthesis call)
+    assert mock_llm.invoke.call_count == 1
+    assert cmd.goto == "responder"
+    assert cmd.update["fit_analysis"] is not None
+    assert cmd.update["fit_analysis"]["job_id"] == str(job_1.id)
+    assert cmd.update["fit_analysis"]["company"] == "PassthroughCorp"
+    assert cmd.update["skill_gap_analysis"] is not None
+    assert cmd.update["skill_gap_analysis"]["job_id"] == str(job_1.id)
+    assert cmd.update["job_comparison"] is None
+    assert cmd.update["cv_draft"] is None
+    assert "PassthroughCorp" in cmd.update["messages"][0].content
+
+
+def test_imp23_live_graph_chat_endpoint_passthrough_and_turn_reset(client, db_session):
+    """
+    IMP-23: Verify natural language query going through Live LangGraph (`graph.invoke`)
+    surfaces structured artifacts in ChatResponse and resets them on non-analysis follow-up turns.
+    """
+    from unittest.mock import MagicMock, patch
+    from langchain_core.messages import AIMessage
+    from agent.agents.supervisor import Route
+
+    headers, uid = _create_user_with_rich_profile(client, db_session)
+    job = Job(
+        source="TestSeed",
+        external_id=f"imp23_live_{uuid.uuid4().hex[:6]}",
+        title="Senior FastAPI Architect",
+        company="LiveGraphTech",
+        location="Hanoi",
+        employment_type="Full-time",
+        is_remote=True,
+        description="Architect microservices using Python, FastAPI, PostgreSQL and Docker.",
+        required_skills=["Python", "FastAPI", "Docker"],
+        preferred_skills=["PostgreSQL"],
+    )
+    db_session.add(job)
+    db_session.commit()
+
+    thread_id = f"th_live_imp23_{uuid.uuid4().hex[:8]}"
+
+    mock_sup = MagicMock()
+    mock_sup.invoke.return_value = Route(
+        next="analysis",
+        reason="User asked for match analysis in natural language",
+        is_multi_intent=False,
+    )
+
+    mock_analysis_llm = MagicMock()
+    mock_analysis_llm.invoke.return_value = AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": "analyze_candidate_job_match",
+                "args": {"user_id": str(uid), "job_id": str(job.id)},
+                "id": "tc_live_match",
+            }
+        ],
+    )
+
+    with patch("app.api.v1.agent.is_llm_configured", return_value=True), \
+         patch("agent.agents.supervisor.supervisor_llm", mock_sup), \
+         patch("agent.agents.analysis_agent.analysis_llm", mock_analysis_llm):
+        res1 = client.post(
+            "/api/v1/agent/chat",
+            json={"query": "Hãy phân tích độ phù hợp của tôi với công việc này", "thread_id": thread_id},
+            headers=headers,
+        )
+
+    assert res1.status_code == 200
+    body1 = res1.json()
+    assert body1["fit_analysis"] is not None
+    assert body1["fit_analysis"]["job_id"] == str(job.id)
+    assert body1["fit_analysis"]["company"] == "LiveGraphTech"
+    assert "LiveGraphTech" in body1["final_answer"]
+    assert mock_analysis_llm.invoke.call_count == 1
+
+    # Turn 2: Greeting / general response on the same thread must NOT leak Turn 1's fit_analysis card
+    mock_sup_finish = MagicMock()
+    mock_sup_finish.invoke.return_value = Route(
+        next="FINISH",
+        reason="General greeting",
+        is_multi_intent=False,
+    )
+    mock_responder_llm = MagicMock()
+    mock_responder_llm.invoke.return_value = AIMessage(content="Xin chào! Tôi có thể giúp gì tiếp theo cho bạn?")
+
+    with patch("app.api.v1.agent.is_llm_configured", return_value=True), \
+         patch("agent.agents.supervisor.supervisor_llm", mock_sup_finish), \
+         patch("agent.agents.responder.responder_llm", mock_responder_llm):
+        res2 = client.post(
+            "/api/v1/agent/chat",
+            json={"query": "Cảm ơn bạn nhé", "thread_id": thread_id},
+            headers=headers,
+        )
+
+    assert res2.status_code == 200
+    body2 = res2.json()
+    assert body2["fit_analysis"] is None
+    assert body2["skill_gap_analysis"] is None
+    assert body2["job_comparison"] is None
+    assert body2["cv_draft"] is None
+
+
+def test_bug3_live_graph_hitl_pending_action_and_resume_db_mutation(client, db_session):
+    """
+    Bug 3 Fix: Verify Live LangGraph write_db_agent interrupt maps 'pending_action'
+    into ChatResponse, preserves search_context_jobs, and executes DB write only on resume=True.
+    """
+    from unittest.mock import MagicMock, patch
+    from langchain_core.messages import AIMessage
+    from agent.agents.supervisor import Route
+    from app.models.saved_job import SavedJob
+
+    headers, uid = _create_user_with_rich_profile(client, db_session)
+    job = Job(
+        source="TestSeed",
+        external_id=f"bug3_hitl_{uuid.uuid4().hex[:6]}",
+        title="Backend Python Lead",
+        company="HitlSafeCorp",
+        location="Hanoi",
+        employment_type="Full-time",
+        is_remote=True,
+        description="Develop Python and FastAPI microservices.",
+        required_skills=["Python", "FastAPI"],
+        preferred_skills=[],
+    )
+    db_session.add(job)
+    db_session.commit()
+
+    mock_sup = MagicMock()
+    mock_sup.invoke.return_value = Route(
+        next="write_db_agent",
+        reason="User requested to save job",
+        is_multi_intent=False,
+    )
+    mock_write_llm = MagicMock()
+    mock_write_llm.invoke.return_value = AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": "save_job",
+                "args": {"user_id": str(uid), "job_id": str(job.id)},
+                "id": "tc_save_bug3",
+            }
+        ],
+    )
+
+    # 1. Cancel branch (resume_value=False -> DB untouched)
+    cancel_tid = f"th_bug3_cancel_{uuid.uuid4().hex[:8]}"
+    with patch("app.api.v1.agent.is_llm_configured", return_value=True), \
+         patch("agent.agents.supervisor.supervisor_llm", mock_sup), \
+         patch("agent.agents.write_db_agent.write_llm", mock_write_llm):
+        res_stage_cancel = client.post(
+            "/api/v1/agent/chat",
+            json={"query": "Hãy lưu công việc này giúp tôi", "thread_id": cancel_tid},
+            headers=headers,
+        )
+        assert res_stage_cancel.status_code == 200
+        body_cancel = res_stage_cancel.json()
+        assert body_cancel["pending_action"] is not None
+        assert body_cancel["pending_action"]["tool_name"] == "save_job"
+        assert body_cancel["pending_action"]["args"]["job_id"] == str(job.id)
+        assert db_session.query(SavedJob).filter_by(user_id=uid, job_id=job.id).count() == 0
+
+        res_no = client.post(
+            "/api/v1/agent/resume",
+            json={"thread_id": cancel_tid, "resume_value": False},
+            headers=headers,
+        )
+        assert res_no.status_code == 200
+        assert db_session.query(SavedJob).filter_by(user_id=uid, job_id=job.id).count() == 0
+
+    # 2. Confirm branch (resume_value=True -> DB record created)
+    confirm_tid = f"th_bug3_confirm_{uuid.uuid4().hex[:8]}"
+    with patch("app.api.v1.agent.is_llm_configured", return_value=True), \
+         patch("agent.agents.supervisor.supervisor_llm", mock_sup), \
+         patch("agent.agents.write_db_agent.write_llm", mock_write_llm):
+        res_stage_yes = client.post(
+            "/api/v1/agent/chat",
+            json={"query": "Hãy lưu công việc này giúp tôi", "thread_id": confirm_tid},
+            headers=headers,
+        )
+        assert res_stage_yes.status_code == 200
+        assert res_stage_yes.json()["pending_action"]["tool_name"] == "save_job"
+
+        res_yes = client.post(
+            "/api/v1/agent/resume",
+            json={"thread_id": confirm_tid, "resume_value": True},
+            headers=headers,
+        )
+        assert res_yes.status_code == 200
+        assert db_session.query(SavedJob).filter_by(user_id=uid, job_id=job.id).count() == 1
+
+
+def test_bug3_live_graph_clarify_interrupt_and_chat_auto_resume(client, db_session):
+    """
+    Bug 3 Fix: Verify clarify_node interrupt surfaces 'clarify_data' in ChatResponse
+    and automatically resumes when the user replies on the next /agent/chat turn.
+    """
+    from unittest.mock import MagicMock, patch
+    from langchain_core.messages import AIMessage
+    from agent.agents.supervisor import Route
+
+    headers, _ = _create_user_with_rich_profile(client, db_session)
+    thread_id = f"th_bug3_clarify_{uuid.uuid4().hex[:8]}"
+
+    # Turn 1: Supervisor routes to clarify with missing_fields
+    mock_sup_clarify = MagicMock()
+    mock_sup_clarify.invoke.return_value = Route(
+        next="clarify",
+        missing_fields=["location", "experience_level"],
+        reason="Missing location and experience level",
+        is_multi_intent=False,
+    )
+
+    with patch("app.api.v1.agent.is_llm_configured", return_value=True), \
+         patch("agent.agents.supervisor.supervisor_llm", mock_sup_clarify):
+        res1 = client.post(
+            "/api/v1/agent/chat",
+            json={"query": "Tìm việc giúp tôi", "thread_id": thread_id},
+            headers=headers,
+        )
+
+    assert res1.status_code == 200
+    body1 = res1.json()
+    assert body1["pending_action"] is None
+    assert body1["clarify_data"] is not None
+    assert body1["clarify_data"]["missing_fields"] == ["location", "experience_level"]
+
+    # Turn 2: User replies via /agent/chat -> auto-resumes clarify_node and routes to responder
+    mock_sup_after = MagicMock()
+    mock_sup_after.invoke.return_value = Route(
+        next="FINISH",
+        reason="Clarification received",
+        is_multi_intent=False,
+    )
+    mock_responder_llm = MagicMock()
+    mock_responder_llm.invoke.return_value = AIMessage(
+        content="Đã ghi nhận tiêu chí Hà Nội và cấp độ Junior của bạn."
+    )
+
+    with patch("app.api.v1.agent.is_llm_configured", return_value=True), \
+         patch("agent.agents.supervisor.supervisor_llm", mock_sup_after), \
+         patch("agent.agents.responder.responder_llm", mock_responder_llm):
+        res2 = client.post(
+            "/api/v1/agent/chat",
+            json={"query": "Hà Nội, cấp độ Junior", "thread_id": thread_id},
+            headers=headers,
+        )
+
+    assert res2.status_code == 200
+    body2 = res2.json()
+    assert body2["clarify_data"] is None
+    assert "Hà Nội" in body2["final_answer"]
+
+
+def test_bug4_live_graph_exception_logs_and_returns_honest_error(client, db_session, caplog):
+    """
+    Bug 4 Fix: Verify graph.invoke exceptions are logged via logger.exception,
+    preserve search_context_jobs, and return an honest error message instead of fake success.
+    """
+    import logging
+    from unittest.mock import patch
+
+    headers, _ = _create_user_with_rich_profile(client, db_session)
+    thread_id = f"th_bug4_err_{uuid.uuid4().hex[:8]}"
+
+    # Seed search_ctx first via /search
+    res_search = client.post(
+        "/api/v1/agent/chat",
+        json={"query": "/search Python", "thread_id": thread_id},
+        headers=headers,
+    )
+    assert res_search.status_code == 200
+    seeded_ctx_jobs = res_search.json()["search_context_jobs"]
+    assert len(seeded_ctx_jobs) >= 1
+
+    with caplog.at_level(logging.ERROR), \
+         patch("app.api.v1.agent.is_llm_configured", return_value=True), \
+         patch("app.api.v1.agent.graph.invoke", side_effect=RuntimeError("Simulated Gemini timeout")):
+        res_err = client.post(
+            "/api/v1/agent/chat",
+            json={"query": "Phân tích chuyên sâu hồ sơ của tôi", "thread_id": thread_id},
+            headers=headers,
+        )
+
+    assert res_err.status_code == 200
+    err_body = res_err.json()
+    assert "Hệ thống đang hoạt động ổn định" not in err_body["final_answer"]
+    assert "tạm thời gặp sự cố" in err_body["final_answer"]
+    assert "Simulated Gemini timeout" not in err_body["final_answer"]  # No internal stack trace leak
+    assert [j["id"] for j in err_body["search_context_jobs"]] == [j["id"] for j in seeded_ctx_jobs]
+    assert any("agent_graph_invoke_failed" in rec.message for rec in caplog.records)
+
+
+def test_tool_uuid_validation_and_friendly_analysis_error(client, db_session):
+    """
+    Verify analysis tools and FastPassthroughAnalysisAgent reject fabricated slug IDs
+    with clean Vietnamese messages instead of leaking 'badly formed hexadecimal UUID string'.
+    """
+    from unittest.mock import MagicMock, patch
+    from langchain_core.messages import AIMessage, HumanMessage
+    from agent.agents.analysis_agent import FastPassthroughAnalysisAgent, ANALYSIS_PROMPT
+
+    headers, _ = _create_user_with_rich_profile(client, db_session)
+    uid = client.get("/api/v1/auth/me", headers=headers).json()["id"]
+
+    # 1. Direct tool call with fabricated slug returns Vietnamese error
+    match_err = analyze_candidate_job_match.invoke({"user_id": uid, "job_id": "AI-Labs-Vietnam-MLE-Intern"})
+    assert "error" in match_err
+    assert "badly formed hexadecimal UUID string" not in match_err["error"]
+    assert "UUID" in match_err["error"]
+
+    # 2. ANALYSIS_PROMPT enforces negative constraint and general profile review rule
+    assert "NEVER invent, guess, or fabricate `job_id`" in ANALYSIS_PROMPT
+    assert "get_user_profile_by_id" in ANALYSIS_PROMPT
+
+    # 3. FastPassthroughAnalysisAgent hides UUID error behind user-friendly guidance
+    mock_llm = MagicMock()
+    mock_llm.invoke.return_value = AIMessage(
+        content="",
+        tool_calls=[{
+            "name": "analyze_candidate_job_match",
+            "args": {"user_id": uid, "job_id": "Fintech-Asia-Backend-NodeJS"},
+            "id": "tc_fake_slug",
+        }],
+    )
+    agent_runner = FastPassthroughAnalysisAgent()
+    with patch("agent.agents.analysis_agent.analysis_llm", mock_llm):
+        out = agent_runner.invoke({"messages": [HumanMessage(content="đánh giá độ phù hợp")], "user_id": uid})
+
+    final_msg = out["messages"][-1].content
+    assert "badly formed hexadecimal UUID string" not in final_msg
+    assert "chưa xác định được công việc cụ thể" in final_msg
+
+
+def test_analysis_general_profile_evaluation_uses_profile_review(client, db_session):
+    """Verify asking 'đánh giá profile của tôi' calls get_user_profile_by_id and synthesizes review."""
+    from unittest.mock import MagicMock, patch
+    from langchain_core.messages import AIMessage, HumanMessage
+    from agent.agents.analysis_agent import FastPassthroughAnalysisAgent
+
+    headers, _ = _create_user_with_rich_profile(client, db_session)
+    uid = client.get("/api/v1/auth/me", headers=headers).json()["id"]
+
+    mock_analysis_llm = MagicMock()
+    mock_analysis_llm.invoke.return_value = AIMessage(
+        content="",
+        tool_calls=[{
+            "name": "get_user_profile_by_id",
+            "args": {"user_id": uid},
+            "id": "tc_profile_review",
+        }],
+    )
+    mock_review_llm = MagicMock()
+    mock_review_llm.invoke.return_value = AIMessage(content="**Điểm mạnh hiện có:** Python, FastAPI.\n**Gợi ý:** Tìm việc `/search`.")
+
+    agent_runner = FastPassthroughAnalysisAgent()
+    with patch("agent.agents.analysis_agent.analysis_llm", mock_analysis_llm), \
+         patch("agent.agents.analysis_agent.is_llm_configured", return_value=True), \
+         patch("agent.agents.analysis_agent.model", mock_review_llm):
+        out = agent_runner.invoke({"messages": [HumanMessage(content="đánh giá profile của tôi")], "user_id": uid})
+
+    assert "Điểm mạnh hiện có" in out["messages"][-1].content
+    mock_review_llm.invoke.assert_called_once()
+    sent_messages = mock_review_llm.invoke.call_args[0][0]
+    assert any(isinstance(m, HumanMessage) and m.content for m in sent_messages)
+
+
+def test_write_db_agent_hitl_resume_formats_clean_vietnamese():
+    """Verify write_db_agent HITL resume returns natural Vietnamese text without raw JSON dumps."""
+    from unittest.mock import MagicMock, patch
+    from agent.agents.write_db_agent import _execute_pending_decision
+
+    pending = {
+        "tool_name": "save_job",
+        "description": "Save job",
+        "args": {"user_id": "u1", "job_id": "j1"},
+    }
+    mock_tool = MagicMock()
+    mock_tool.invoke.return_value = {"id": "s1", "job_title": "Backend Engineer", "company": "MoMo"}
+
+    with patch.dict("agent.agents.write_db_agent.TOOL_MAP", {"save_job": mock_tool}):
+        cmd_ok = _execute_pending_decision({"hops": 1, "is_multi_intent": False}, pending, confirmed=True)
+    ok_text = cmd_ok.update["messages"][-1].content
+    assert "```json" not in ok_text
+    assert "Backend Engineer" in ok_text
+    assert "MoMo" in ok_text
+
+    cmd_cancel = _execute_pending_decision({"hops": 1, "is_multi_intent": False}, pending, confirmed=False)
+    assert "Đã hủy thao tác" in cmd_cancel.update["messages"][-1].content
+
+
+
 
 
 

@@ -51,6 +51,7 @@ from agent.tools.db_tools import (
 )
 from app.integrations.llm import model
 from agent.memory import build_memory_context_messages, DEFAULT_WINDOW_SIZE
+from agent.agents.analysis_agent import _format_profile_summary, _format_job_detail_summary
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -91,13 +92,14 @@ WRITE tools (require user confirmation before execution):
   - unsave_job                : Remove a job from the user's saved list in database.
 
 INSTRUCTIONS:
-1. Understand the user's intent from the conversation.
+1. Understand the user's intent from the conversation and always respond in the user's language.
 2. If a write operation is needed, call the appropriate write tool. The system
    will automatically pause and ask the user to confirm before anything is
    changed in the database.
 3. Provide clear, concise summaries of what you did or found.
-4. Always use the user_id from the conversation context, never make one up.
-5. If the user refers to a job by relative order (e.g., 'save the first job', 'save job 2', 'unsave the second job'), map that position to the corresponding UUID from the recent search results list provided in the context (1st job = index 0, 2nd job = index 1).
+4. Always use the exact `user_id` UUID from context, never make one up.
+5. NEVER fabricate slug `job_id`s from job titles or company names. Only pass exact UUIDs from `Recent search result job IDs` (1-indexed: "job 1" = index 0, "job 2" = index 1) or `[job_id: ...]` in Long-Term Memory.
+6. If the user asks to save/unsave a job without specifying which one and no search result IDs exist in context, call `get_saved_jobs` (for unsave) or ask the user to clarify which job they mean rather than guessing a `job_id`.
 """
 )
 
@@ -115,6 +117,95 @@ write_llm = model.bind_tools(ALL_TOOLS)
 # Node function
 # ---------------------------------------------------------------------------
 
+def _format_hitl_execution_reply(tool_name: str, args: dict, result: Any) -> str:
+    """Format a clean Vietnamese confirmation message after HITL approval instead of raw JSON."""
+    if isinstance(result, dict) and "error" in result:
+        return f"Không thể hoàn tất thao tác: {result['error']}"
+
+    if tool_name == "save_job":
+        title = result.get("job_title") or result.get("title") if isinstance(result, dict) else None
+        company = result.get("company") if isinstance(result, dict) else None
+        if title and company:
+            return f"Đã lưu công việc **{title}** tại **{company}** vào danh sách việc làm đã lưu của bạn."
+        return "Đã lưu công việc vào danh sách quan tâm của bạn thành công."
+
+    if tool_name == "unsave_job":
+        return "Đã bỏ lưu công việc khỏi danh sách việc làm đã lưu của bạn."
+
+    if tool_name == "update_user_profile_by_id":
+        changed = [k for k, v in args.items() if k != "user_id" and v is not None]
+        if changed:
+            return f"Đã cập nhật hồ sơ ứng viên thành công (các trường đã cập nhật: {', '.join(changed)})."
+        return "Đã cập nhật hồ sơ ứng viên của bạn thành công."
+
+    return "Đã thực hiện thao tác dữ liệu thành công."
+
+
+def _execute_pending_decision(
+    state: AgentState,
+    pending: PendingAction,
+    confirmed: Optional[bool],
+    prefix_messages: Optional[list[AIMessage]] = None,
+) -> Command:
+    """Execute or cancel a buffered PendingAction after HITL confirmation."""
+    msgs: list[AIMessage] = list(prefix_messages or [])
+    goto = "supervisor" if state.get("is_multi_intent") else "responder"
+
+    if confirmed is True:
+        tool_fn = TOOL_MAP.get(pending["tool_name"])
+        if tool_fn is None:
+            msgs.append(
+                AIMessage(
+                    content=f"Không hỗ trợ thao tác '{pending['tool_name']}'.",
+                    name="write_db_agent",
+                )
+            )
+            return Command(
+                goto=goto,
+                update={
+                    "pending_action": None,
+                    "hitl_confirmed": None,
+                    "messages": msgs,
+                    "next": "FINISH" if goto == "responder" else "supervisor",
+                },
+            )
+
+        try:
+            result = tool_fn.invoke(pending["args"])
+            reply = _format_hitl_execution_reply(pending["tool_name"], pending["args"], result)
+        except Exception as exc:
+            reply = f"Thao tác gặp lỗi khi cập nhật dữ liệu: {exc}"
+
+        msgs.append(AIMessage(content=reply, name="write_db_agent"))
+        return Command(
+            goto=goto,
+            update={
+                "pending_action": None,
+                "hitl_confirmed": None,
+                "messages": msgs,
+                "hops": state.get("hops", 0) + 1,
+                "next": "FINISH" if goto == "responder" else "supervisor",
+            },
+        )
+
+    msgs.append(
+        AIMessage(
+            content="Đã hủy thao tác. Không có thay đổi nào được thực hiện.",
+            name="write_db_agent",
+        )
+    )
+    return Command(
+        goto=goto,
+        update={
+            "pending_action": None,
+            "hitl_confirmed": None,
+            "messages": msgs,
+            "hops": state.get("hops", 0) + 1,
+            "next": "FINISH" if goto == "responder" else "supervisor",
+        },
+    )
+
+
 def write_db_agent(state: AgentState, config: RunnableConfig) -> Command:  # noqa: C901
     """
     LangGraph node for database write/read operations with Human-in-the-Loop confirmation.
@@ -127,71 +218,14 @@ def write_db_agent(state: AgentState, config: RunnableConfig) -> Command:  # noq
     messages = state["messages"]
 
     # ------------------------------------------------------------------
-    # Resume path: the graph was interrupted for HITL and is now resuming
+    # Resume path: if pending_action was pre-staged in state
     # ------------------------------------------------------------------
     if state.get("pending_action") is not None:
-        pending: PendingAction = state["pending_action"]
-        confirmed: bool | None = state.get("hitl_confirmed")
-
-        if confirmed is True:
-            # --- Execute the buffered write tool ---
-            tool_fn = TOOL_MAP.get(pending["tool_name"])
-            if tool_fn is None:
-                goto = "supervisor" if state.get("is_multi_intent") else "responder"
-                return Command(
-                    goto=goto,
-                    update={
-                        "pending_action": None,
-                        "hitl_confirmed": None,
-                        "messages": [
-                            AIMessage(
-                                content=f"Error: unknown tool '{pending['tool_name']}'.",
-                                name="write_db_agent",
-                            )
-                        ],
-                        "next": "FINISH" if goto == "responder" else "supervisor",
-                    },
-                )
-
-            try:
-                result = tool_fn.invoke(pending["args"])
-                reply = (
-                    f"Done! Here is the result:\n\n```json\n"
-                    f"{json.dumps(result, default=str, indent=2)}\n```"
-                )
-            except Exception as exc:
-                reply = f"The operation failed with an error: {exc}"
-
-            goto = "supervisor" if state.get("is_multi_intent") else "responder"
-            return Command(
-                goto=goto,
-                update={
-                    "pending_action": None,
-                    "hitl_confirmed": None,
-                    "messages": [AIMessage(content=reply, name="write_db_agent")],
-                    "hops": state.get("hops", 0) + 1,
-                    "next": "FINISH" if goto == "responder" else "supervisor",
-                },
-            )
-
-        else:
-            # confirmed is False or None -> treat as cancellation
-            goto = "supervisor" if state.get("is_multi_intent") else "responder"
-            return Command(
-                goto=goto,
-                update={
-                    "pending_action": None,
-                    "hitl_confirmed": None,
-                    "messages": [
-                        AIMessage(
-                            content="Operation cancelled. No changes were made.",
-                            name="write_db_agent",
-                        )
-                    ],
-                    "hops": state.get("hops", 0) + 1,
-                    "next": "FINISH" if goto == "responder" else "supervisor",
-                },
-            )
+        return _execute_pending_decision(
+            state=state,
+            pending=state["pending_action"],
+            confirmed=state.get("hitl_confirmed"),
+        )
 
     # ------------------------------------------------------------------
     # Normal path: call the LLM to decide what to do
@@ -259,12 +293,18 @@ def write_db_agent(state: AgentState, config: RunnableConfig) -> Command:  # noq
                     continue
 
                 result = tool_fn.invoke(tool_args)
+                if tool_name == "get_user_profile_by_id" and isinstance(result, dict) and "error" not in result:
+                    content_str = _format_profile_summary(result)
+                elif tool_name == "get_job_by_id" and isinstance(result, dict) and "error" not in result:
+                    content_str = _format_job_detail_summary(result)
+                else:
+                    content_str = (
+                        f"[Read tool `{tool_name}` result]\n"
+                        f"```json\n{json.dumps(result, default=str, indent=2)}\n```"
+                    )
                 tool_messages.append(
                     AIMessage(
-                        content=(
-                            f"[Read tool `{tool_name}` result]\n"
-                            f"```json\n{json.dumps(result, default=str, indent=2)}\n```"
-                        ),
+                        content=content_str,
                         name="write_db_agent",
                     )
                 )
@@ -294,17 +334,14 @@ def write_db_agent(state: AgentState, config: RunnableConfig) -> Command:  # noq
                 )
 
                 # ----------------------------------------------------------
-                # After resume: store the answer and re-enter via the
-                # resume path at the top of this function.
+                # After resume: execute or cancel directly without an extra loop
                 # ----------------------------------------------------------
                 confirmed = _parse_confirmation(user_answer)
-                return Command(
-                    goto="write_db_agent",   # loop back to self for the resume path
-                    update={
-                        "pending_action": pending_action,
-                        "hitl_confirmed": confirmed,
-                        "messages": tool_messages,  # flush any read-tool results
-                    },
+                return _execute_pending_decision(
+                    state=state,
+                    pending=pending_action,
+                    confirmed=confirmed,
+                    prefix_messages=tool_messages,
                 )
 
         # All tool calls were read-only -> return accumulated messages

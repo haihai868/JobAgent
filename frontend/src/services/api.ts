@@ -4,6 +4,8 @@ import type {
   CandidateProfileResponse,
   CandidateProfileUpdate,
   ChatResponse,
+  ChatThreadDetail,
+  ChatThreadSummary,
   CVDraftResponse,
   CVResponse,
   CVUploadResponse,
@@ -211,5 +213,20 @@ export const agentApi = {
 
   clearMemory(scope: 'long_term' | 'all' = 'long_term'): Promise<{ message: string }> {
     return apiFetch(`/agent/memory?scope=${scope}`, { method: 'DELETE' });
+  },
+
+  listThreads(): Promise<{ threads: ChatThreadSummary[] }> {
+    return apiFetch<{ threads: ChatThreadSummary[] }>('/agent/threads');
+  },
+
+  getThreadDetail(threadId: string): Promise<ChatThreadDetail> {
+    return apiFetch<ChatThreadDetail>(`/agent/threads/${encodeURIComponent(threadId)}`);
+  },
+
+  deleteThread(threadId: string): Promise<{ message: string; thread_id: string }> {
+    return apiFetch<{ message: string; thread_id: string }>(
+      `/agent/threads/${encodeURIComponent(threadId)}`,
+      { method: 'DELETE' },
+    );
   },
 };

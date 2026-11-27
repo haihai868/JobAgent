@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -13,6 +13,10 @@ class JobSearchRequest(BaseModel):
     skills: Optional[List[str]] = Field(default_factory=list, description="List of skills to filter by")
     remote: Optional[bool] = Field(None, description="Filter for remote jobs")
     use_candidate_profile: bool = Field(False, description="Automatically apply criteria from Candidate Profile")
+    search_mode: Literal["db", "web", "hybrid"] = Field(
+        default="db",
+        description="Search source mode: 'db' (local DB), 'web' (Tavily web discovery), or 'hybrid' (DB + auto web fallback)",
+    )
     page: int = Field(1, ge=1, description="Page number (starting from 1)")
     page_size: int = Field(20, ge=1, le=100, description="Number of results per page")
 

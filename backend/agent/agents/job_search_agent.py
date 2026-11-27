@@ -5,7 +5,7 @@ from langchain_core.messages import AIMessage, SystemMessage, ToolMessage, Human
 from langgraph.types import Command
 
 from agent.state import AgentState, SearchContext
-from agent.tools.search_job import search_jobs_in_db
+from agent.tools.search_job import search_jobs_in_db, search_jobs_on_web
 from agent.tools.db_tools import get_job_by_id
 from agent.memory import build_memory_context_messages, record_episodic_event, DEFAULT_WINDOW_SIZE
 from langchain_core.runnables import RunnableConfig
@@ -17,23 +17,27 @@ You are an expert AI Job Search Assistant. Your primary goal is to help candidat
 
 Available Tools:
 1. `search_jobs_in_db`:
-   - Search for jobs in the database by criteria (`target_role`, `location`, `skills`, `experience_level`, `remote`, `employment_type`, `page`, `page_size`, `user_id`).
+   - Search for jobs in the database by criteria (`target_role`, `location`, `skills`, `experience_level`, `remote`, `employment_type`, `search_mode`, `page`, `page_size`, `user_id`).
    - Set `use_candidate_profile=True` to automatically supplement criteria from the user's candidate profile in the database.
-2. `get_job_by_id`:
+2. `search_jobs_on_web`:
+   - Search live job postings directly on recruitment websites via Tavily when the user asks to find live/new jobs on the web (`/websearch`), or when `search_jobs_in_db` yields 0 matching results.
+   - Parsed JDs are automatically saved to the database with persistent IDs so the candidate can analyze match, skill gaps, or generate CVs immediately.
+3. `get_job_by_id`:
    - Retrieve full details of a specific job posting by its UUID to explain requirements, responsibilities, or match reasons.
 
 Instructions:
-- If the user specifies search criteria (e.g., job title, location, skills), extract those parameters and call `search_jobs_in_db`.
-- If the search yields 0 results (empty items), inform the user clearly and proactively suggest ways to broaden their search (e.g., switching from on-site to remote, reducing niche skill requirements, or broadening role keywords).
-- If the user makes a general request without criteria (e.g., "Find jobs for me", "What jobs fit my profile?"):
-  - If they have not explicitly confirmed using their profile yet, politely ask: "I can search for jobs matching your candidate profile. Would you like me to proceed with this search?"
+- If the user explicitly requests web search (e.g., `/websearch`, "tìm trên web", "search live jobs"), call `search_jobs_on_web`.
+- Otherwise, if the user specifies search criteria (e.g., job title, location, skills), extract those parameters and call `search_jobs_in_db`.
+- If `search_jobs_in_db` yields 0 results (empty items), automatically try `search_jobs_on_web` with the same criteria once; if still empty, inform the user clearly and proactively suggest ways to broaden their search.
+- If the user makes a general request without criteria (e.g., "Find jobs for me", "Tìm việc phù hợp với tôi", "What jobs fit my profile?"):
+  - If they have not explicitly confirmed using their profile yet, politely ask in the user's language if they would like you to search using their candidate profile (e.g., in Vietnamese: *"Tôi có thể tìm các công việc phù hợp dựa trên hồ sơ ứng viên của bạn. Bạn có muốn tôi tiến hành tìm kiếm ngay không?"*).
   - Once confirmed or directly requested, call `search_jobs_in_db` with `use_candidate_profile=True` and provide the current `user_id`.
 - If the user wants to refine previous search results (e.g., "Only show remote jobs", "In Da Nang") or see the next page, merge the new filters with previous search criteria or increment the `page` number.
 - If the user asks to start a fresh search or clear filters (e.g., "Start a new search", "Clear old filters", "Xóa bộ lọc cũ"), discard previous criteria and search with only the new parameters.
 - If the user refers to a job by relative position or order (e.g., "the first job", "job 2", "job thứ 2", "the job at <company>"):
-  - Locate the corresponding job UUID from the `result_job_ids` list in the active search context (1st job = 1st UUID, 2nd job = 2nd UUID, etc.).
-  - Call `get_job_by_id` with that job UUID and explain its details.
-- If the user asks about a specific job ID, call `get_job_by_id` with the job's ID and provide a structured, easy-to-read overview.
+  - Locate the corresponding valid job UUID from the `result_job_ids` list in the active search context (1st job = 1st UUID, 2nd job = 2nd UUID, etc.) or from `[job_id: ...]` in Long-Term Memory.
+  - NEVER invent slug IDs or company strings as `job_id`. Call `get_job_by_id` ONLY with a valid UUID.
+- If the user asks about a specific job UUID, call `get_job_by_id` with that UUID and provide a structured, easy-to-read overview.
 
 Formatting:
 - Present jobs clearly with: Job Title, Company, Location, Employment Type, and Key Requirements.
@@ -58,7 +62,7 @@ def extract_search_ctx(messages: list[Any]) -> Optional[SearchContext]:
                 pass
         elif isinstance(m, AIMessage) and getattr(m, "tool_calls", None) and last_tool_call_args is None:
             for tc in m.tool_calls:
-                if tc.get("name") == "search_jobs_in_db":
+                if tc.get("name") in {"search_jobs_in_db", "search_jobs_on_web"}:
                     last_tool_call_args = tc.get("args", {})
                     break
 
@@ -103,8 +107,7 @@ def _extract_text_content(content: Any) -> str:
 
 job_search_agent = create_agent(
     model,
-    tools=[search_jobs_in_db, get_job_by_id],
-    system_prompt=JOB_SEARCH_PROMPT,
+    tools=[search_jobs_in_db, search_jobs_on_web, get_job_by_id],
 )
 
 
@@ -114,14 +117,14 @@ def job_search_node(state: AgentState, config: RunnableConfig) -> Command:
         user_id = state.get("user_id", "")
         search_ctx = state.get("search_ctx")
 
-        # Build dynamic context for the search agent
-        context_parts = []
+        # Build single unified SystemMessage (JOB_SEARCH_PROMPT + dynamic context + memory)
+        context_parts = [JOB_SEARCH_PROMPT]
         if user_id:
             context_parts.append(f"Current user_id: {user_id}")
         if search_ctx:
             context_parts.append(f"Active search context from previous turn:\n{json.dumps(search_ctx, default=str)}")
 
-        system_text = "\n\n".join(context_parts) if context_parts else "You are a specialized Job Search Assistant."
+        system_text = "\n\n".join(context_parts)
         invocation_messages = build_memory_context_messages(
             system_prompt=system_text,
             messages=state["messages"],

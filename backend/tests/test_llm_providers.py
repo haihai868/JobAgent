@@ -61,3 +61,76 @@ def test_is_llm_configured_groq_and_mistral():
 
     with patch.dict(os.environ, {"TESTING": "0", "LLM_PROVIDER": "mistral", "MISTRAL_API_KEY": ""}):
         assert is_llm_configured() is False
+
+
+def test_9router_provider_initialization_defaults():
+    """Verify 9router initializes locally via ChatOpenAI without requiring an API key."""
+    with patch.dict(
+        os.environ,
+        {"LLM_PROVIDER": "gemini", "LLM_MODEL": "gemini-2.5-flash", "NINEROUTER_MODEL": "", "NINEROUTER_API_KEY": ""},
+    ):
+        model = get_llm_model(provider="9router")
+        assert model is not None
+        assert getattr(model, "model_name", None) == "kr/claude-sonnet-4.5"
+        assert getattr(model, "openai_api_base", None) == "http://localhost:20128/v1"
+
+
+def test_9router_custom_model_base_url_and_key():
+    """Verify 9router respects NINEROUTER_MODEL, NINEROUTER_BASE_URL, and explicit overrides."""
+    with patch.dict(
+        os.environ,
+        {
+            "NINEROUTER_BASE_URL": "http://127.0.0.1:20128/v1",
+            "NINEROUTER_MODEL": "code-agent",
+            "NINEROUTER_API_KEY": "nr_secret",
+        },
+    ):
+        model = get_llm_model(provider="ninerouter", temperature=0.3)
+        assert model is not None
+        assert getattr(model, "model_name", None) == "code-agent"
+        assert getattr(model, "openai_api_base", None) == "http://127.0.0.1:20128/v1"
+        assert model.temperature == 0.3
+
+        explicit_model = get_llm_model(
+            provider="9router",
+            model_name="if/kimi-k2-thinking",
+            base_url="http://localhost:29999/v1",
+            api_key="custom_key",
+        )
+        assert getattr(explicit_model, "model_name", None) == "if/kimi-k2-thinking"
+        assert getattr(explicit_model, "openai_api_base", None) == "http://localhost:29999/v1"
+
+
+def test_global_llm_model_does_not_leak_across_providers():
+    """Verify global LLM_MODEL only applies to the active provider, not cross-provider calls."""
+    with patch.dict(
+        os.environ,
+        {"LLM_PROVIDER": "gemini", "LLM_MODEL": "gemini-2.5-flash", "GEMINI_API_KEY": "gemini_test123"},
+    ):
+        groq_model = get_llm_model(provider="groq", api_key="gsk_test123")
+        assert getattr(groq_model, "model_name", None) == "llama-3.1-8b-instant"
+
+        gemini_model = get_llm_model()
+        assert getattr(gemini_model, "model", None) == "gemini-2.5-flash"
+
+    with patch.dict(os.environ, {"LLM_PROVIDER": "9router", "LLM_MODEL": "if/kimi-k2-thinking", "NINEROUTER_MODEL": ""}):
+        router_model = get_llm_model()
+        assert getattr(router_model, "model_name", None) == "if/kimi-k2-thinking"
+
+
+def test_is_llm_configured_9router():
+    """Verify is_llm_configured treats local 9router base URL as configured unless disabled."""
+    with patch.dict(os.environ, {"TESTING": "0", "LLM_PROVIDER": "9router", "NINEROUTER_API_KEY": ""}):
+        assert is_llm_configured() is True
+
+    with patch.dict(
+        os.environ,
+        {"TESTING": "0", "LLM_PROVIDER": "9router", "NINEROUTER_BASE_URL": "", "NINEROUTER_API_KEY": ""},
+    ):
+        assert is_llm_configured() is False
+
+    with patch.dict(
+        os.environ,
+        {"TESTING": "0", "LLM_PROVIDER": "9router", "NINEROUTER_BASE_URL": "", "NINEROUTER_API_KEY": "nr_key"},
+    ):
+        assert is_llm_configured() is True

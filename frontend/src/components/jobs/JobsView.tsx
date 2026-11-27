@@ -5,11 +5,14 @@ import {
   Briefcase,
   ChevronLeft,
   ChevronRight,
+  Globe,
   MapPin,
   Search,
   UserCheck,
 } from 'lucide-react';
 import type { JobItemResponse } from '../../types/api';
+
+type SearchMode = 'db' | 'web' | 'hybrid';
 
 interface JobsViewProps {
   jobs: JobItemResponse[];
@@ -25,6 +28,7 @@ interface JobsViewProps {
     skills: string[];
     remote: boolean | null;
     useProfile: boolean;
+    searchMode: SearchMode;
     page: number;
   }) => void;
   onOpenDetail: (jobId: string) => void;
@@ -53,16 +57,25 @@ export const JobsView: React.FC<JobsViewProps> = ({
   const [location, setLocation] = useState('');
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
   const [remoteOnly, setRemoteOnly] = useState(false);
+  const [searchMode, setSearchMode] = useState<SearchMode>('db');
 
-  const runSearch = (nextPage = 1, useProfile = false, overrideSkills?: string[], overrideRemote?: boolean) => {
+  const runSearch = (
+    nextPage = 1,
+    useProfile = false,
+    overrideSkills?: string[],
+    overrideRemote?: boolean,
+    overrideMode?: SearchMode,
+  ) => {
     const sk = overrideSkills ?? selectedSkills;
     const rem = overrideRemote ?? remoteOnly;
+    const mode = overrideMode ?? searchMode;
     onSearch({
       query: query.trim(),
       location: location.trim(),
       skills: sk,
       remote: rem ? true : null,
       useProfile,
+      searchMode: mode,
       page: nextPage,
     });
   };
@@ -167,6 +180,32 @@ export const JobsView: React.FC<JobsViewProps> = ({
         </div>
 
         <div className="filter-chips-row">
+          <span style={{ fontSize: 12, color: 'var(--color-text-muted)', marginRight: 2, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <Globe size={12} />
+            Nguồn:
+          </span>
+          {(
+            [
+              { key: 'db', label: 'Kho nội bộ' },
+              { key: 'web', label: 'Tìm trên Web' },
+              { key: 'hybrid', label: 'Kết hợp tự động' },
+            ] as const
+          ).map((modeOpt) => (
+            <button
+              key={modeOpt.key}
+              type="button"
+              className={`chip-btn ${searchMode === modeOpt.key ? 'active' : ''}`}
+              onClick={() => {
+                setSearchMode(modeOpt.key);
+                runSearch(1, false, selectedSkills, remoteOnly, modeOpt.key);
+              }}
+            >
+              {modeOpt.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="filter-chips-row">
           <span style={{ fontSize: 12, color: 'var(--color-text-muted)', marginRight: 2 }}>
             Bộ lọc nhanh:
           </span>
@@ -203,6 +242,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
                   skills: [],
                   remote: null,
                   useProfile: false,
+                  searchMode,
                   page: 1,
                 });
               }}
@@ -247,12 +287,14 @@ export const JobsView: React.FC<JobsViewProps> = ({
               setLocation('');
               setSelectedSkills([]);
               setRemoteOnly(false);
+              setSearchMode('db');
               onSearch({
                 query: '',
                 location: '',
                 skills: [],
                 remote: null,
                 useProfile: false,
+                searchMode: 'db',
                 page: 1,
               });
             }}
@@ -275,6 +317,11 @@ export const JobsView: React.FC<JobsViewProps> = ({
                   <h3 className="job-card-title" onClick={() => onOpenDetail(job.id)}>
                     {job.title}
                   </h3>
+                  {job.source && (
+                    <span className={`badge ${job.source.includes('Web') ? 'badge-teal' : ''}`}>
+                      {job.source}
+                    </span>
+                  )}
                   {job.is_remote && <span className="badge badge-accent">Remote</span>}
                   <button
                     type="button"

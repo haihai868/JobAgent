@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
+import uuid
 import bcrypt
 from jose import JWTError, jwt
 from app.core.config import settings
@@ -37,17 +38,22 @@ def create_access_token(subject: str | Any, expires_delta: Optional[timedelta] =
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
-def create_refresh_token(subject: str | Any, expires_delta: Optional[timedelta] = None) -> str:
-    """Create JWT Refresh Token."""
+def create_refresh_token(
+    subject: str | Any,
+    expires_delta: Optional[timedelta] = None,
+    jti: Optional[str] = None,
+) -> str:
+    """Create JWT Refresh Token with unique jti for rotation tracking."""
     if expires_delta:
         expire = datetime.now(timezone.utc) + expires_delta
     else:
         expire = datetime.now(timezone.utc) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
-        
+
     to_encode = {
         "sub": str(subject),
         "exp": expire,
-        "type": "refresh"
+        "type": "refresh",
+        "jti": jti or uuid.uuid4().hex,
     }
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 

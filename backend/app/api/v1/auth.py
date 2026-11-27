@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 from app.core.database import get_db
+from app.core.rate_limit import rate_limit_auth
 from app.schemas.auth import (
     UserRegisterRequest,
     UserLoginRequest,
@@ -15,7 +16,12 @@ from app.models.user import User
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 
-@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/register",
+    response_model=UserResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit_auth)],
+)
 def register(
     request: UserRegisterRequest,
     db: Session = Depends(get_db)
@@ -25,12 +31,10 @@ def register(
     - Creates user in `users` table with hashed password.
     - Automatically initializes an empty, independent `candidate_profiles` record.
     """
-    # hai@example.com
-    # 0123456789
     return AuthService.register_user(db, request)
 
 
-@router.post("/login", response_model=TokenResponse)
+@router.post("/login", response_model=TokenResponse, dependencies=[Depends(rate_limit_auth)])
 def login(
     request: UserLoginRequest,
     db: Session = Depends(get_db)
@@ -40,16 +44,16 @@ def login(
     - Returns JWT Access Token and Refresh Token.
     """
     user = AuthService.authenticate_user(db, request.email, request.password)
-    return AuthService.create_user_tokens(user.id)
+    return AuthService.create_user_tokens(user.id, db=db)
 
 
-@router.post("/refresh", response_model=TokenResponse)
+@router.post("/refresh", response_model=TokenResponse, dependencies=[Depends(rate_limit_auth)])
 def refresh_token(
     request: TokenRefreshRequest,
     db: Session = Depends(get_db)
 ):
     """
-    Refresh Access Token using a valid Refresh Token.
+    Refresh Access Token using a valid Refresh Token (with rotation).
     """
     return AuthService.refresh_access_token(db, request.refresh_token)
 

@@ -1,10 +1,10 @@
 import uuid
-from typing import Optional, List, Any
+from typing import Annotated, Optional, List, Any
 from pydantic import BaseModel, Field
 from langchain_core.tools import tool
 from fastapi import HTTPException
 
-from app.core.database import SessionLocal
+from app.core.database import SessionLocal, get_db
 from app.schemas.profile import (
     CandidateProfileUpdate,
     CandidateProfileResponse,
@@ -18,6 +18,24 @@ from app.schemas.profile import (
 from app.schemas.job import JobDetailResponse
 from app.services.job_service import JobService
 from app.services.profile_service import ProfileService
+from agent.memory import invalidate_long_term_memory_cache
+
+
+def _get_db():
+    try:
+        from app.main import app
+        if get_db in app.dependency_overrides:
+            db = next(app.dependency_overrides[get_db]())
+            setattr(db, "_is_overridden_session", True)
+            return db
+    except Exception:
+        pass
+    return SessionLocal()
+
+
+def _close_db(db: Any) -> None:
+    if not getattr(db, "_is_overridden_session", False):
+        db.close()
 
 
 class UpdateProfileToolInput(BaseModel):
@@ -33,72 +51,96 @@ class UpdateProfileToolInput(BaseModel):
 
 
 @tool(description="Retrieve the candidate profile for a given user ID.")
-def get_user_profile_by_id(user_id: str) -> dict:
-    db = SessionLocal()
+def get_user_profile_by_id(
+    user_id: Annotated[str, Field(description="Valid UUID string of the candidate user from context. Never fabricate.")]
+) -> dict:
+    db = _get_db()
     try:
-        uid = uuid.UUID(str(user_id))
+        uid = uuid.UUID(str(user_id).strip())
         profile = ProfileService.get_or_create_profile(db, uid)
         if not profile:
-            return {"error": "User profile not found"}
+            return {"error": "Không tìm thấy hồ sơ ứng viên."}
         return CandidateProfileResponse.model_validate(profile).model_dump(mode="json")
+    except ValueError:
+        return {"error": "Mã người dùng (user_id) không đúng định dạng UUID hợp lệ."}
     except Exception as exc:
-        return {"error": f"Failed to retrieve profile: {exc}"}
+        return {"error": f"Không thể tải hồ sơ ứng viên: {exc}"}
     finally:
-        db.close()
+        _close_db(db)
 
 
-@tool(description="Retrieve full details for a specific job posting by job ID.")
-def get_job_by_id(job_id: str) -> dict:
-    db = SessionLocal()
+@tool(description="Retrieve full details for a specific job posting by valid job UUID.")
+def get_job_by_id(
+    job_id: Annotated[str, Field(description="Valid UUID string of the job posting from search_ctx or [job_id: ...] in context. Never invent slugs or names.")]
+) -> dict:
+    db = _get_db()
     try:
-        jid = uuid.UUID(str(job_id))
+        jid = uuid.UUID(str(job_id).strip())
         job = JobService.get_job_by_id(db, jid)
         if not job:
-            return {"error": "Job not found"}
+            return {"error": "Không tìm thấy công việc."}
         return JobDetailResponse.model_validate(job).model_dump(mode="json")
+    except ValueError:
+        return {"error": f"Mã công việc (job_id) '{job_id}' không đúng định dạng UUID hợp lệ."}
     except HTTPException:
-        return {"error": f"Job with ID '{job_id}' not found"}
+        return {"error": f"Không tìm thấy công việc với mã '{job_id}'."}
     except Exception as exc:
-        return {"error": f"Failed to retrieve job: {exc}"}
+        return {"error": f"Không thể tải chi tiết công việc: {exc}"}
     finally:
-        db.close()
+        _close_db(db)
 
 
 @tool(description="Save a job posting to the user's saved jobs list.")
-def save_job(user_id: str, job_id: str) -> dict:
-    db = SessionLocal()
+def save_job(
+    user_id: Annotated[str, Field(description="Valid UUID string of the candidate user from context.")],
+    job_id: Annotated[str, Field(description="Valid UUID string of the job to save (from search_ctx or context). Never invent slugs or names.")],
+) -> dict:
+    db = _get_db()
     try:
-        uid = uuid.UUID(str(user_id))
-        jid = uuid.UUID(str(job_id))
+        uid = uuid.UUID(str(user_id).strip())
+        jid = uuid.UUID(str(job_id).strip())
         result = JobService.save_job(db, uid, jid)
+        invalidate_long_term_memory_cache(str(uid))
         return result.model_dump(mode="json")
+    except ValueError:
+        return {"error": "Mã người dùng hoặc mã công việc (job_id) không đúng định dạng UUID hợp lệ."}
     except HTTPException as exc:
         return {"error": exc.detail}
     except Exception as exc:
-        return {"error": f"Failed to save job: {exc}"}
+        return {"error": f"Không thể lưu công việc: {exc}"}
     finally:
-        db.close()
+        _close_db(db)
 
 
 @tool(description="Remove a job posting from the user's saved jobs list.")
-def unsave_job(user_id: str, job_id: str) -> dict:
-    db = SessionLocal()
+def unsave_job(
+    user_id: Annotated[str, Field(description="Valid UUID string of the candidate user from context.")],
+    job_id: Annotated[str, Field(description="Valid UUID string of the job to remove (from saved jobs or search_ctx). Never invent slugs or names.")],
+) -> dict:
+    db = _get_db()
     try:
-        uid = uuid.UUID(str(user_id))
-        jid = uuid.UUID(str(job_id))
+        uid = uuid.UUID(str(user_id).strip())
+        jid = uuid.UUID(str(job_id).strip())
         result = JobService.unsave_job(db, uid, jid)
+        invalidate_long_term_memory_cache(str(uid))
         return result
+    except ValueError:
+        return {"error": "Mã người dùng hoặc mã công việc (job_id) không đúng định dạng UUID hợp lệ."}
     except HTTPException as exc:
         return {"error": exc.detail}
     except Exception as exc:
-        return {"error": f"Failed to unsave job: {exc}"}
+        return {"error": f"Không thể bỏ lưu công việc: {exc}"}
     finally:
-        db.close()
+        _close_db(db)
 
 
 @tool(description="Retrieve list of jobs saved by the user.")
-def get_saved_jobs(user_id: str, page: int = 1, page_size: int = 20) -> dict:
-    db = SessionLocal()
+def get_saved_jobs(
+    user_id: Annotated[str, Field(description="Valid UUID string of the candidate user from context.")],
+    page: int = 1,
+    page_size: int = 20,
+) -> dict:
+    db = _get_db()
     try:
         uid = uuid.UUID(str(user_id))
         result = JobService.list_saved_jobs(db, uid, page=page, page_size=page_size)
@@ -106,7 +148,7 @@ def get_saved_jobs(user_id: str, page: int = 1, page_size: int = 20) -> dict:
     except Exception as exc:
         return {"error": f"Failed to get saved jobs: {exc}"}
     finally:
-        db.close()
+        _close_db(db)
 
 
 @tool(args_schema=UpdateProfileToolInput, description="Update candidate profile information for a user.")
@@ -121,7 +163,7 @@ def update_user_profile_by_id(
     certifications: Optional[List[dict]] = None,
     languages: Optional[List[dict]] = None,
 ) -> dict:
-    db = SessionLocal()
+    db = _get_db()
     try:
         uid = uuid.UUID(str(user_id))
 
@@ -154,8 +196,9 @@ def update_user_profile_by_id(
         )
 
         profile = ProfileService.update_profile(db, uid, update_data)
+        invalidate_long_term_memory_cache(str(uid))
         return CandidateProfileResponse.model_validate(profile).model_dump(mode="json")
     except Exception as exc:
         return {"error": f"Failed to update profile: {exc}"}
     finally:
-        db.close()
+        _close_db(db)

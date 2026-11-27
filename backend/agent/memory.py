@@ -21,7 +21,9 @@ import json
 import os
 import re
 import sqlite3
+import time
 import uuid
+from pathlib import Path
 from datetime import datetime, timezone
 from typing import List, Tuple, Optional, Dict, Any
 from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, SystemMessage
@@ -33,7 +35,27 @@ from app.integrations.llm import model, is_llm_configured
 DEFAULT_WINDOW_SIZE = 6  # 3 full Human <-> Assistant dialogue turns
 MAX_TOKEN_BUDGET = 3000
 SUMMARIZATION_THRESHOLD = 6
+SUMMARY_BATCH_SIZE = 4  # Summarize only when >= 4 newly evicted messages accumulate
 MAX_EPISODIC_EVENTS = 10
+LTM_CACHE_TTL_SECONDS = 60.0
+
+# Resolve default SQLite path relative to backend/ so CWD does not cause split DB files
+_BACKEND_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_MEMORY_DB_PATH = str(_BACKEND_DIR / "chat_history.sqlite")
+
+# In-memory LTM block cache: {(user_id, store_id): (expires_at, block_text)}
+_LTM_BLOCK_CACHE: Dict[Tuple[str, int], Tuple[float, str]] = {}
+
+
+def invalidate_long_term_memory_cache(user_id: Optional[str] = None) -> None:
+    """Invalidate cached Long-Term Memory blocks for a user (or all users if None)."""
+    if user_id is None:
+        _LTM_BLOCK_CACHE.clear()
+        return
+    uid_str = str(user_id)
+    keys_to_delete = [k for k in _LTM_BLOCK_CACHE if k[0] == uid_str]
+    for k in keys_to_delete:
+        _LTM_BLOCK_CACHE.pop(k, None)
 
 
 # =====================================================================
@@ -46,10 +68,12 @@ class PersistentLongTermStore(InMemoryStore):
     Persists namespaces like `(user_id, "preferences")` and `(user_id, "episodic")` across restarts.
     """
 
-    def __init__(self, db_path: str = "chat_history.sqlite") -> None:
+    def __init__(self, db_path: str = DEFAULT_MEMORY_DB_PATH) -> None:
         super().__init__()
         self.db_path = db_path
-        self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        self._conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=30.0)
+        self._conn.execute("PRAGMA journal_mode=WAL;")
+        self._conn.execute("PRAGMA synchronous=NORMAL;")
         self._init_table()
         self._load_from_disk()
 
@@ -114,7 +138,7 @@ class PersistentLongTermStore(InMemoryStore):
 
 
 # Singleton store instance used by LangGraph and memory helpers
-long_term_store = PersistentLongTermStore("chat_history.sqlite")
+long_term_store = PersistentLongTermStore(DEFAULT_MEMORY_DB_PATH)
 
 
 def get_user_long_term_preferences(
@@ -168,6 +192,7 @@ def save_user_long_term_preferences(
             current[k] = v
 
     active_store.put((str(user_id), "preferences"), "user_prefs", current)
+    invalidate_long_term_memory_cache(str(user_id))
     return current
 
 
@@ -203,6 +228,7 @@ def record_episodic_event(
         events = events[-MAX_EPISODIC_EVENTS:]
 
     active_store.put((str(user_id), "episodic"), "history", {"events": events})
+    invalidate_long_term_memory_cache(str(user_id))
     return events
 
 
@@ -233,6 +259,7 @@ def clear_user_long_term_memory(
     active_store = store or long_term_store
     active_store.delete((str(user_id), "preferences"), "user_prefs")
     active_store.delete((str(user_id), "episodic"), "history")
+    invalidate_long_term_memory_cache(str(user_id))
 
 
 # Known catalogs for fast deterministic extraction of implicit preferences
@@ -249,7 +276,7 @@ _SKILL_CATALOG = {
     "React": [r"\breact(?:js)?\b"],
     "TypeScript": [r"\btypescript\b"],
     "Node.js": [r"\bnode\.?js\b"],
-    "Golang": [r"\bgolang\b", r"\bgo\b"],
+    "Golang": [r"\bgolang\b", r"\bgo\s+(?:developer|engineer|dev|lang|language)\b", r"\bngôn\s+ngữ\s+go\b"],
     "Java": [r"\bjava\b"],
     "Spring Boot": [r"\bspring\s*boot\b"],
     "Docker": [r"\bdocker\b"],
@@ -272,6 +299,22 @@ _ROLE_CATALOG = {
 }
 
 
+_PREFERENCE_INTENT_CUES = (
+    "mình là", "tôi là", "em là",
+    "mình muốn", "tôi muốn", "em muốn",
+    "chỉ muốn", "chỉ tìm", "ưu tiên",
+    "kỳ vọng", "mong muốn", "tối thiểu",
+    "không thích", "né ", "thích ", "sở thích",
+    "lương trên", "lương từ", "trở lên",
+    "i am", "i'm", "i prefer", "i want", "minimum salary", "looking for",
+)
+
+
+def _has_long_term_preference_intent(text_lower: str) -> bool:
+    """Return True only when text states persistent personal identity or preferences, not casual search."""
+    return any(cue in text_lower for cue in _PREFERENCE_INTENT_CUES)
+
+
 def extract_and_save_user_preferences(
     user_id: str,
     text: str,
@@ -280,11 +323,15 @@ def extract_and_save_user_preferences(
     """
     Automatically extract implicit user preferences from conversational input
     and persist them into Long-Term Memory Store.
+    Only persists when the message expresses explicit identity or long-term preference cues.
     """
     if not user_id or not text or text.strip().startswith("/"):
         return get_user_long_term_preferences(user_id, store=store)
 
     text_lower = text.lower()
+    if not _has_long_term_preference_intent(text_lower):
+        return get_user_long_term_preferences(user_id, store=store)
+
     extracted: Dict[str, Any] = {}
 
     # 1. Locations
@@ -386,7 +433,7 @@ def _fetch_domain_profile_and_saved_summary(user_id: str) -> Dict[str, Any]:
                 .all()
             )
             if saved_rows:
-                result["saved_jobs"] = [f"{job.title} ({job.company})" for _, job in saved_rows]
+                result["saved_jobs"] = [f"{job.title} ({job.company}) [job_id: {job.id}]" for _, job in saved_rows]
         finally:
             db.close()
     except Exception:
@@ -407,9 +454,16 @@ def build_long_term_memory_block(
     if not user_id:
         return ""
 
+    active_store = store or long_term_store
+    cache_key = (str(user_id), id(active_store))
+    now = time.monotonic()
+    cached = _LTM_BLOCK_CACHE.get(cache_key)
+    if cached and now < cached[0]:
+        return cached[1]
+
     domain_info = _fetch_domain_profile_and_saved_summary(str(user_id))
-    prefs = get_user_long_term_preferences(str(user_id), store=store)
-    episodic = get_user_episodic_events(str(user_id), limit=4, store=store)
+    prefs = get_user_long_term_preferences(str(user_id), store=active_store)
+    episodic = get_user_episodic_events(str(user_id), limit=4, store=active_store)
 
     lines: List[str] = []
 
@@ -456,7 +510,9 @@ def build_long_term_memory_block(
         if ep_strs:
             lines.append(f"- Lịch sử tương tác gần đây: {'; '.join(ep_strs)}")
 
-    return "\n".join(lines)
+    block = "\n".join(lines)
+    _LTM_BLOCK_CACHE[cache_key] = (now + LTM_CACHE_TTL_SECONDS, block)
+    return block
 
 
 # =====================================================================
@@ -557,6 +613,29 @@ Yêu cầu tóm tắt:
         # Fallback if LLM invocation fails
         base = existing_summary.strip() + "\n" if existing_summary else ""
         return f"{base}Các trao đổi trước:\n{dialogue_text[:300]}".strip()
+
+
+def summarize_incremental_window(
+    messages: List[BaseMessage],
+    existing_summary: Optional[str] = None,
+    summarized_count: int = 0,
+    window_size: int = DEFAULT_WINDOW_SIZE,
+    batch_size: int = SUMMARY_BATCH_SIZE,
+) -> Tuple[str, int]:
+    """
+    Incrementally summarize ONLY newly evicted dialogue messages outside the sliding window.
+    Waits until at least `batch_size` new messages accumulate beyond `summarized_count`
+    to avoid redundant LLM calls on every turn.
+    Returns (updated_summary, new_summarized_count).
+    """
+    old_messages, _ = partition_messages_for_window(messages, window_size=window_size)
+    safe_count = max(0, min(summarized_count or 0, len(old_messages)))
+    delta = old_messages[safe_count:]
+    if len(delta) < batch_size:
+        return existing_summary or "", safe_count
+
+    updated = summarize_conversation_turns(delta, existing_summary=existing_summary)
+    return updated, len(old_messages)
 
 
 def build_memory_context_messages(

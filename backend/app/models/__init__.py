@@ -6,6 +6,8 @@ from app.models.job import Job
 from app.models.saved_job import SavedJob
 from app.models.notification import Notification
 from app.models.taxonomy import TaxonomySkill, TaxonomyAlias, TaxonomyRole
+from app.models.chat_history import ConversationThread, ConversationMessage
+from app.models.refresh_token import RefreshToken
 
 __all__ = [
     "Base",
@@ -18,4 +20,7 @@ __all__ = [
     "TaxonomySkill",
     "TaxonomyAlias",
     "TaxonomyRole",
+    "ConversationThread",
+    "ConversationMessage",
+    "RefreshToken",
 ]

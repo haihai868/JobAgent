@@ -116,6 +116,7 @@ export interface JobSearchRequest {
   skills?: string[];
   remote?: boolean | null;
   use_candidate_profile?: boolean;
+  search_mode?: 'db' | 'web' | 'hybrid';
   page?: number;
   page_size?: number;
 }
@@ -302,6 +303,28 @@ export interface ClarifyPayload {
   missing_fields: string[];
 }
 
+export interface JobPickerOption {
+  ordinal: number;
+  id: string;
+  title: string;
+  company: string;
+  location?: string | null;
+  is_remote: boolean;
+  employment_type?: string | null;
+  required_skills: string[];
+  is_saved: boolean;
+}
+
+export interface JobPickerPayload {
+  command: '/match' | '/gap' | '/compare';
+  picker_source: 'search_ctx' | 'saved' | 'random';
+  message: string;
+  multi_select: boolean;
+  min_select: number;
+  max_select: number;
+  items: JobPickerOption[];
+}
+
 export interface ChatResponse {
   final_answer: string;
   pending_action?: PendingActionPayload | null;
@@ -310,7 +333,38 @@ export interface ChatResponse {
   skill_gap_analysis?: SkillGapAnalysisResponse | null;
   job_comparison?: JobComparisonResponse | null;
   cv_draft?: CVDraftResponse | null;
+  job_picker?: JobPickerPayload | null;
   referenced_job_ids?: string[] | null;
+  search_context_jobs?: JobPickerOption[] | null;
+  search_context_source?: 'user' | 'cv' | 'saved' | 'random' | null;
+  hitl_state?: 'confirmed' | 'cancelled' | null;
+}
+
+export interface ChatThreadSummary {
+  thread_id: string;
+  title: string;
+  message_count: number;
+  context_job_count: number;
+  last_message_preview: string;
+  updated_at: string;
+  created_at: string;
+}
+
+export interface ChatHistoryMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  payload?: ChatResponse | null;
+  created_at: string;
+}
+
+export interface ChatThreadDetail {
+  thread_id: string;
+  title: string;
+  messages: ChatHistoryMessage[];
+  search_context_jobs: JobPickerOption[];
+  search_context_source?: 'user' | 'cv' | 'saved' | 'random' | null;
+  updated_at: string;
 }
 
 export interface AgentMemoryResponse {

@@ -1,16 +1,19 @@
 import uuid
 import math
 from datetime import datetime, timezone
-from typing import List, Optional, Union
+from typing import Any, Dict, List, Optional, Union
 from sqlalchemy import func, String
 
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, and_
 from fastapi import HTTPException, status
+from app.core.config import settings
 from app.models.job import Job
 from app.models.saved_job import SavedJob
 from app.models.profile import CandidateProfile
 from app.services.taxonomy_service import TaxonomyService, clean_lookup_key
+from app.integrations.search.tavily_job_provider import TavilyJobProvider
+from app.services.web_job_parser_service import WebJobExtractionService
 from app.schemas.job import (
     JobSearchRequest,
     JobSearchResponse,
@@ -144,24 +147,194 @@ class JobService:
         db.commit()
 
     @classmethod
+    def upsert_web_jobs(cls, db: Session, parsed_jobs: List[Dict[str, Any]]) -> List[Job]:
+        """Idempotently insert or update parsed web jobs by external_id or canonical URL."""
+        if not parsed_jobs:
+            return []
+
+        persisted: List[Job] = []
+        seen_ext_ids = set()
+        now = datetime.now(timezone.utc)
+
+        for item in parsed_jobs:
+            ext_id = str(item.get("external_id") or "").strip()
+            url = str(item.get("url") or "").strip()
+            if not ext_id or ext_id in seen_ext_ids:
+                continue
+            seen_ext_ids.add(ext_id)
+
+            existing = (
+                db.query(Job)
+                .filter(or_(Job.external_id == ext_id, Job.url == url) if url else (Job.external_id == ext_id))
+                .first()
+            )
+            if existing is not None:
+                existing.retrieved_at = now
+                if item.get("source"):
+                    existing.source = item["source"]
+                if item.get("title"):
+                    existing.title = item["title"]
+                if item.get("company") and existing.company == "Nhà tuyển dụng":
+                    existing.company = item["company"]
+                if item.get("location") and not existing.location:
+                    existing.location = item["location"]
+                if item.get("description") and len(item["description"]) > len(existing.description or ""):
+                    existing.description = item["description"]
+                if item.get("required_skills"):
+                    existing.required_skills = item["required_skills"]
+                if item.get("preferred_skills"):
+                    existing.preferred_skills = item["preferred_skills"]
+                if item.get("canonical_skills"):
+                    existing.canonical_skills = item["canonical_skills"]
+                if item.get("role_id") and not existing.role_id:
+                    existing.role_id = item["role_id"]
+                persisted.append(existing)
+            else:
+                new_job = Job(
+                    source=item.get("source") or "Web (Tavily)",
+                    external_id=ext_id,
+                    title=item["title"],
+                    company=item.get("company") or "Nhà tuyển dụng",
+                    location=item.get("location"),
+                    employment_type=item.get("employment_type") or "Full-time",
+                    is_remote=bool(item.get("is_remote", False)),
+                    description=item.get("description"),
+                    required_skills=item.get("required_skills") or [],
+                    preferred_skills=item.get("preferred_skills") or [],
+                    experience_requirements=item.get("experience_requirements") or {},
+                    role_id=item.get("role_id"),
+                    canonical_skills=item.get("canonical_skills") or [],
+                    url=url or None,
+                    published_at=now,
+                    retrieved_at=now,
+                )
+                db.add(new_job)
+                persisted.append(new_job)
+
+        db.commit()
+        for job_obj in persisted:
+            db.refresh(job_obj)
+        return persisted
+
+    @classmethod
+    def _format_search_response(
+        cls,
+        db: Session,
+        user_id: uuid.UUID,
+        jobs: List[Job],
+        total_items: int,
+        page: int,
+        effective_page_size: int,
+        compact: bool,
+    ) -> Union[JobSearchResponse, CompactJobSearchResponse]:
+        total_pages = math.ceil(total_items / effective_page_size) if total_items > 0 else 1
+
+        if compact:
+            compact_items = []
+            for job in jobs:
+                snippet = (job.description[:150] + "...") if job.description and len(job.description) > 150 else job.description
+                compact_items.append(
+                    CompactJobItem(
+                        id=job.id,
+                        title=job.title,
+                        company=job.company,
+                        location=job.location,
+                        employment_type=job.employment_type,
+                        is_remote=job.is_remote,
+                        salary_range=None,
+                        required_skills=(job.required_skills or [])[:5],
+                        description_snippet=snippet,
+                    )
+                )
+            return CompactJobSearchResponse(
+                items=compact_items,
+                total_items=total_items,
+                page=page,
+                page_size=effective_page_size,
+                total_pages=total_pages,
+            )
+
+        saved_job_ids = set(
+            row[0]
+            for row in db.query(SavedJob.job_id)
+            .filter(SavedJob.user_id == user_id, SavedJob.job_id.in_([j.id for j in jobs]))
+            .all()
+        )
+        items = []
+        for job in jobs:
+            snippet = (job.description[:180] + "...") if job.description and len(job.description) > 180 else job.description
+            items.append(
+                JobItemResponse(
+                    id=job.id,
+                    title=job.title,
+                    company=job.company,
+                    location=job.location,
+                    employment_type=job.employment_type,
+                    is_remote=job.is_remote,
+                    description_snippet=snippet,
+                    required_skills=job.required_skills or [],
+                    preferred_skills=job.preferred_skills or [],
+                    source=job.source,
+                    url=job.url,
+                    published_at=job.published_at,
+                    is_saved=(job.id in saved_job_ids),
+                )
+            )
+        return JobSearchResponse(
+            items=items,
+            total_items=total_items,
+            page=page,
+            page_size=effective_page_size,
+            total_pages=total_pages,
+        )
+
+    @classmethod
+    def _discover_and_upsert_web_jobs(
+        cls,
+        db: Session,
+        request: JobSearchRequest,
+        profile: Optional[CandidateProfile],
+        max_fetch: int,
+        web_provider: Any = None,
+        llm_provider: Any = None,
+    ) -> List[Job]:
+        active_provider = web_provider if web_provider is not None else TavilyJobProvider()
+        if not active_provider.is_configured():
+            return []
+
+        raw_hits = active_provider.search_raw_jobs(request, profile=profile, max_results=max_fetch)
+        if not raw_hits:
+            return []
+
+        parsed_records = WebJobExtractionService.extract_batch(
+            db=db,
+            hits=raw_hits,
+            llm_provider=llm_provider,
+            max_items=max_fetch,
+        )
+        return cls.upsert_web_jobs(db, parsed_records)
+
+    @classmethod
     def search_jobs(
         cls,
         db: Session,
         user_id: uuid.UUID,
         request: JobSearchRequest,
         compact: bool = False,
+        web_provider: Any = None,
+        llm_provider: Any = None,
     ) -> Union[JobSearchResponse, CompactJobSearchResponse]:
         """
-        Search jobs based on criteria or criteria derived from Candidate Profile.
-        Supports pagination and checks the is_saved status for each job.
-        When compact=True, applies Tier-1 Field Projection for Agent LLM ToolMessage.
+        Search jobs across local DB ('db'), Tavily Web Discovery ('web'), or auto-expanding hybrid ('hybrid').
+        Supports criteria autofill from Candidate Profile, pagination, saved status, and Tier-1 Compact projection.
         """
-        # Ensure sample data exists for testing
         cls._seed_initial_jobs_if_empty(db)
+        effective_page_size = min(request.page_size, 5) if compact else request.page_size
 
-        # 1. If user opted to use profile, autofill search criteria from Profile when omitted
+        # 1. Resolve profile if requested
         target_role = request.target_role or request.query
         skills_filter = list(request.skills or [])
+        profile: Optional[CandidateProfile] = None
 
         if request.use_candidate_profile:
             profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == user_id).first()
@@ -175,19 +348,31 @@ class JobService:
                         elif isinstance(s, str):
                             skills_filter.append(s)
 
-        # ==============================================================================
-        # PLACEHOLDER: FUTURE EXTENSION - CALL EXTERNAL JOB PROVIDER API
-        # ==============================================================================
-        # In the future phase when integrating real job APIs (e.g. JSearch RapidAPI, Adzuna, SerpApi):
-        # 1. Call external API with target_role, location, remote, page...
-        # 2. Normalize response payload into Job model instances
-        # 3. Upsert into `jobs` table as cache and manage internal IDs
-        # 
-        # Currently in MVP phase:
-        # - System queries directly from `jobs` table (normalized and cached in database).
-        # ==============================================================================
+        # 2. Direct Web Mode ('web') when Tavily / injected provider is configured
+        if request.search_mode == "web":
+            active_provider = web_provider if web_provider is not None else TavilyJobProvider()
+            if active_provider.is_configured():
+                max_fetch = min(effective_page_size, settings.TAVILY_MAX_RESULTS)
+                web_jobs = cls._discover_and_upsert_web_jobs(
+                    db=db,
+                    request=request,
+                    profile=profile,
+                    max_fetch=max_fetch,
+                    web_provider=active_provider,
+                    llm_provider=llm_provider,
+                )
+                return cls._format_search_response(
+                    db=db,
+                    user_id=user_id,
+                    jobs=web_jobs[:effective_page_size],
+                    total_items=len(web_jobs),
+                    page=1,
+                    effective_page_size=effective_page_size,
+                    compact=compact,
+                )
+            # If Tavily is not configured (e.g. offline/TESTING without mock), gracefully fall back to DB search below
 
-        # 2. Pre-parse search criteria via O(1) In-Memory Taxonomy Cache & execute Single-SQL
+        # 3. Single-SQL Search on local `jobs` table via O(1) In-Memory Open Taxonomy Cache
         parsed = TaxonomyService.parse_search_criteria(
             db=db,
             target_role=target_role,
@@ -201,7 +386,6 @@ class JobService:
             raw_clean = clean_lookup_key(target_role)
             search_term = f"%{target_role.strip()}%"
             role_conditions = [Job.title.ilike(search_term)]
-            # Avoid substring false positives (e.g. 'java' matching 'JavaScript' in prose)
             if raw_clean not in {"java", "go", "c", "r", "js", "ts", "py"}:
                 role_conditions.append(Job.description.ilike(search_term))
             if parsed.resolved_role_id:
@@ -240,76 +424,37 @@ class JobService:
             query = query.filter(Job.is_remote == request.remote)
 
         total_items = query.count()
-        effective_page_size = min(request.page_size, 5) if compact else request.page_size
-        total_pages = math.ceil(total_items / effective_page_size) if total_items > 0 else 1
-
-        # Pagination
         offset = (request.page - 1) * effective_page_size
         jobs = query.order_by(Job.created_at.desc()).offset(offset).limit(effective_page_size).all()
 
-        if compact:
-            # Tier-1 Compact Field Projection for Agent ToolMessage
-            compact_items = []
-            for job in jobs:
-                snippet = (job.description[:150] + "...") if job.description and len(job.description) > 150 else job.description
-                compact_items.append(
-                    CompactJobItem(
-                        id=job.id,
-                        title=job.title,
-                        company=job.company,
-                        location=job.location,
-                        employment_type=job.employment_type,
-                        is_remote=job.is_remote,
-                        salary_range=None,
-                        required_skills=(job.required_skills or [])[:5],
-                        description_snippet=snippet,
-                    )
-                )
-            return CompactJobSearchResponse(
-                items=compact_items,
-                total_items=total_items,
-                page=request.page,
-                page_size=effective_page_size,
-                total_pages=total_pages,
+        # 4. Hybrid auto-expansion: when DB yields < 3 results on page 1, expand to Tavily Web Search
+        if request.search_mode == "hybrid" and request.page == 1 and total_items < 3:
+            max_fetch = min(effective_page_size, settings.TAVILY_MAX_RESULTS)
+            web_jobs = cls._discover_and_upsert_web_jobs(
+                db=db,
+                request=request,
+                profile=profile,
+                max_fetch=max_fetch,
+                web_provider=web_provider,
+                llm_provider=llm_provider,
             )
+            if web_jobs:
+                seen_ids = {j.id for j in jobs}
+                for wj in web_jobs:
+                    if wj.id not in seen_ids:
+                        jobs.append(wj)
+                        seen_ids.add(wj.id)
+                jobs = jobs[:effective_page_size]
+                total_items = max(total_items, len(jobs))
 
-        # 3. Retrieve list of job_ids saved by this user to set is_saved flag for each job in search result
-        saved_job_ids = set(
-            db.query(SavedJob.job_id).filter(
-                SavedJob.user_id == user_id,
-                SavedJob.job_id.in_([j.id for j in jobs])
-            ).all()
-        )
-        saved_job_ids = {row[0] for row in saved_job_ids}
-
-        # 4. Map to response schema (Full Tier-2 schema for Web UI)
-        items = []
-        for job in jobs:
-            snippet = (job.description[:180] + "...") if job.description and len(job.description) > 180 else job.description
-            items.append(
-                JobItemResponse(
-                    id=job.id,
-                    title=job.title,
-                    company=job.company,
-                    location=job.location,
-                    employment_type=job.employment_type,
-                    is_remote=job.is_remote,
-                    description_snippet=snippet,
-                    required_skills=job.required_skills or [],
-                    preferred_skills=job.preferred_skills or [],
-                    source=job.source,
-                    url=job.url,
-                    published_at=job.published_at,
-                    is_saved=(job.id in saved_job_ids)
-                )
-            )
-
-        return JobSearchResponse(
-            items=items,
+        return cls._format_search_response(
+            db=db,
+            user_id=user_id,
+            jobs=jobs,
             total_items=total_items,
             page=request.page,
-            page_size=effective_page_size,
-            total_pages=total_pages
+            effective_page_size=effective_page_size,
+            compact=compact,
         )
 
     @staticmethod

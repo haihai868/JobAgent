@@ -311,3 +311,124 @@ def test_agent_memory_api_endpoints(client):
     assert get_res2.json()["long_term"]["preferences"] == {}
 
 
+def test_summarize_incremental_window_batches_only_new_messages():
+    """Verify summarize_incremental_window only summarizes newly evicted messages in batches."""
+    from agent.memory import summarize_incremental_window
+
+    # 8 dialogue messages with window_size=4 -> 4 old messages (meets batch_size=4)
+    msgs = [
+        HumanMessage(content="User 1"),
+        AIMessage(content="AI 1", name="responder"),
+        HumanMessage(content="User 2"),
+        AIMessage(content="AI 2", name="responder"),
+        HumanMessage(content="User 3"),
+        AIMessage(content="AI 3", name="responder"),
+        HumanMessage(content="User 4"),
+        AIMessage(content="AI 4", name="responder"),
+    ]
+    summary_1, count_1 = summarize_incremental_window(
+        msgs, existing_summary=None, summarized_count=0, window_size=4, batch_size=4
+    )
+    assert count_1 == 4
+    assert summary_1
+
+    # Add 2 more messages (10 total -> 6 old, delta = 2 < batch_size=4) -> should NOT re-summarize
+    msgs.extend([HumanMessage(content="User 5"), AIMessage(content="AI 5", name="responder")])
+    summary_2, count_2 = summarize_incremental_window(
+        msgs, existing_summary=summary_1, summarized_count=count_1, window_size=4, batch_size=4
+    )
+    assert count_2 == 4
+    assert summary_2 == summary_1
+
+    # Add 2 more messages (12 total -> 8 old, delta = 4 >= batch_size=4) -> summarizes only delta
+    msgs.extend([HumanMessage(content="User 6"), AIMessage(content="AI 6", name="responder")])
+    summary_3, count_3 = summarize_incremental_window(
+        msgs, existing_summary=summary_2, summarized_count=count_2, window_size=4, batch_size=4
+    )
+    assert count_3 == 8
+    assert len(summary_3) >= len(summary_2)
+
+
+def test_short_term_memory_api_get_and_delete_thread(client):
+    """Verify GET /memory handles session_summary=None and DELETE ?scope=short_term clears SqliteSaver."""
+    from agent.graph import graph
+
+    tid = "test-stm-delete-thread"
+    config = {"configurable": {"thread_id": tid}}
+    graph.update_state(
+        config,
+        {
+            "messages": [
+                HumanMessage(content="Tìm việc Python"),
+                AIMessage(content="Đây là 3 việc làm Python.", name="responder"),
+            ],
+            "session_summary": None,
+        },
+    )
+
+    get_res = client.get(f"/api/v1/agent/memory?thread_id={tid}")
+    assert get_res.status_code == 200
+    stm = get_res.json()["short_term"]
+    assert stm["active_turns_count"] == 2
+    assert stm["session_summary"] == ""
+    assert stm["estimated_tokens"] > 0
+
+    del_res = client.delete(f"/api/v1/agent/memory?scope=short_term&thread_id={tid}")
+    assert del_res.status_code == 200
+
+    snap_after = graph.get_state(config)
+    assert not snap_after.values
+
+
+def test_long_term_preference_extraction_avoids_false_positives(tmp_path):
+    """Verify bare 'go' and casual exploratory searches do not pollute Long-Term Memory."""
+    db_file = str(tmp_path / "test_ltm_fp.sqlite")
+    store = PersistentLongTermStore(db_path=db_file)
+
+    # 1. English word 'go' should NOT trigger Golang skill
+    prefs_1 = extract_and_save_user_preferences(
+        "user_fp_1", "I want to go to sleep now, let's go!", store=store
+    )
+    assert "Golang" not in prefs_1.get("preferred_skills", [])
+
+    # 2. Casual search without personal preference cues should NOT overwrite target_roles
+    prefs_2 = extract_and_save_user_preferences(
+        "user_fp_1", "tìm thử job backend ở hà nội xem sao", store=store
+    )
+    assert prefs_2.get("target_roles", []) == []
+    assert prefs_2.get("preferred_locations", []) == []
+
+
+def test_long_term_memory_cache_and_invalidation(tmp_path, monkeypatch):
+    """Verify build_long_term_memory_block caches per user and invalidates on preference mutation."""
+    from agent import memory as mem_mod
+
+    db_file = str(tmp_path / "test_ltm_cache.sqlite")
+    store = PersistentLongTermStore(db_path=db_file)
+    uid = "user_cache_1"
+    save_user_long_term_preferences(uid, {"workplace_type": "Remote"}, store=store)
+
+    call_count = 0
+    orig_fetch = mem_mod._fetch_domain_profile_and_saved_summary
+
+    def counted_fetch(user_id: str):
+        nonlocal call_count
+        call_count += 1
+        return orig_fetch(user_id)
+
+    monkeypatch.setattr(mem_mod, "_fetch_domain_profile_and_saved_summary", counted_fetch)
+
+    block_1 = build_long_term_memory_block(uid, store=store)
+    block_2 = build_long_term_memory_block(uid, store=store)
+    assert block_1 == block_2
+    assert call_count == 1
+
+    # Saving new preferences should invalidate cache and trigger fresh fetch
+    save_user_long_term_preferences(uid, {"workplace_type": "Hybrid"}, store=store)
+    block_3 = build_long_term_memory_block(uid, store=store)
+    assert "Hybrid" in block_3
+    assert call_count == 2
+
+
+
+

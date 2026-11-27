@@ -1,5 +1,5 @@
 import uuid
-from typing import Optional, List
+from typing import Literal, Optional, List
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field, field_validator
 
@@ -16,6 +16,9 @@ class JobSearchToolInput(BaseModel):
     skills: Optional[List[str]] = Field(default=None, description="List of required/preferred skills")
     remote: Optional[bool] = Field(None, description="True to filter for remote positions only")
     use_candidate_profile: bool = Field(False, description="Set True to autofill criteria from candidate profile")
+    search_mode: Literal["db", "web", "hybrid"] = Field(
+        "db", description="Search mode: 'db' (database), 'web' (Tavily web discovery), or 'hybrid'"
+    )
     page: int = Field(1, description="Page number for pagination (starts at 1)")
     page_size: int = Field(5, description="Number of results per page for Agent (default 5, capped at max 5)")
     user_id: Optional[str] = Field(None, description="Current user ID for profile lookup or saved jobs status")
@@ -32,11 +35,7 @@ class JobSearchToolInput(BaseModel):
         return 5
 
 
-@tool(
-    args_schema=JobSearchToolInput,
-    description="Search jobs in the database based on criteria or candidate profile."
-)
-def search_jobs_in_db(
+def _execute_job_search_tool(
     target_role: Optional[str] = None,
     location: Optional[str] = None,
     experience_level: Optional[str] = None,
@@ -44,14 +43,11 @@ def search_jobs_in_db(
     skills: Optional[List[str]] = None,
     remote: Optional[bool] = None,
     use_candidate_profile: bool = False,
+    search_mode: Literal["db", "web", "hybrid"] = "db",
     page: int = 1,
     page_size: int = 5,
     user_id: Optional[str] = None,
 ) -> dict:
-    """
-    Search jobs in the database matching given filters or candidate profile.
-    Returns a compact dict with top 5 items, total_items, page, page_size, total_pages.
-    """
     db = SessionLocal()
     try:
         req_user_id: uuid.UUID
@@ -73,6 +69,7 @@ def search_jobs_in_db(
             skills=skills or [],
             remote=remote,
             use_candidate_profile=use_candidate_profile,
+            search_mode=search_mode,
             page=page,
             page_size=effective_page_size,
         )
@@ -88,7 +85,73 @@ def search_jobs_in_db(
         db.close()
 
 
-@tool(description="Search jobs on the internet based on user query (Placeholder for external search API).")
-def search_jobs_in_internet(query: str) -> dict:
-    """Placeholder for external search engines / internet search."""
-    return {"message": "External job search is not yet configured for MVP.", "items": []}
+@tool(
+    args_schema=JobSearchToolInput,
+    description="Search jobs in the database based on criteria or candidate profile (supports search_mode='db' or 'hybrid')."
+)
+def search_jobs_in_db(
+    target_role: Optional[str] = None,
+    location: Optional[str] = None,
+    experience_level: Optional[str] = None,
+    employment_type: Optional[str] = None,
+    skills: Optional[List[str]] = None,
+    remote: Optional[bool] = None,
+    use_candidate_profile: bool = False,
+    search_mode: Literal["db", "web", "hybrid"] = "db",
+    page: int = 1,
+    page_size: int = 5,
+    user_id: Optional[str] = None,
+) -> dict:
+    """
+    Search jobs matching given filters or candidate profile.
+    Returns a compact dict with top 5 items, total_items, page, page_size, total_pages.
+    """
+    return _execute_job_search_tool(
+        target_role=target_role,
+        location=location,
+        experience_level=experience_level,
+        employment_type=employment_type,
+        skills=skills,
+        remote=remote,
+        use_candidate_profile=use_candidate_profile,
+        search_mode=search_mode,
+        page=page,
+        page_size=page_size,
+        user_id=user_id,
+    )
+
+
+@tool(
+    args_schema=JobSearchToolInput,
+    description="Search live job postings directly on the web via Tavily, extract structured JD requirements, and persist them with UUIDs."
+)
+def search_jobs_on_web(
+    target_role: Optional[str] = None,
+    location: Optional[str] = None,
+    experience_level: Optional[str] = None,
+    employment_type: Optional[str] = None,
+    skills: Optional[List[str]] = None,
+    remote: Optional[bool] = None,
+    use_candidate_profile: bool = False,
+    search_mode: Literal["db", "web", "hybrid"] = "web",
+    page: int = 1,
+    page_size: int = 5,
+    user_id: Optional[str] = None,
+) -> dict:
+    """
+    Search live job postings across recruitment boards via Tavily Web Search and upsert parsed JDs into DB.
+    Returns a compact dict with discovered job items and persisted UUIDs.
+    """
+    return _execute_job_search_tool(
+        target_role=target_role,
+        location=location,
+        experience_level=experience_level,
+        employment_type=employment_type,
+        skills=skills,
+        remote=remote,
+        use_candidate_profile=use_candidate_profile,
+        search_mode="web",
+        page=page,
+        page_size=page_size,
+        user_id=user_id,
+    )

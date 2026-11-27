@@ -21,10 +21,7 @@ from langgraph.types import Command
 from agent.state import AgentState
 from agent.memory import (
     build_memory_context_messages,
-    partition_messages_for_window,
-    summarize_conversation_turns,
-    filter_dialogue_messages,
-    extract_and_save_user_preferences,
+    get_user_long_term_preferences,
     build_long_term_memory_block,
     clear_user_long_term_memory,
     DEFAULT_WINDOW_SIZE,
@@ -57,11 +54,12 @@ HELP_MESSAGE = """\
 ### ⚡ Danh mục lệnh nhanh
 
 Bạn có thể sử dụng các lệnh tắt sau để thao tác trực tiếp và chính xác:
-- `/search <từ khóa / tiêu chí>`: Tìm kiếm việc làm nhanh (vd: `/search Python Hanoi`, `/search remote React`).
-- `/match <#số hoặc ID>`: Đánh giá độ phù hợp với công việc (vd: `/match 1`, `/match #1`).
-- `/gap <#số hoặc ID>`: Phân tích chi tiết lỗ hổng kỹ năng (vd: `/gap 1`).
+- `/search <từ khóa / tiêu chí>`: Tìm kiếm việc làm nhanh trong kho dữ liệu (vd: `/search Python Hanoi`, `/search remote React`).
+- `/websearch <từ khóa / tiêu chí>`: Tìm kiếm việc làm mới trực tiếp trên Web qua Tavily (vd: `/websearch Golang Hanoi`).
+- `/match <#số hoặc tên>`: Đánh giá độ phù hợp với công việc trong bối cảnh tìm kiếm (vd: `/match 1`, `/match MoMo`).
+- `/gap <#số hoặc tên>`: Phân tích chi tiết lỗ hổng kỹ năng (vd: `/gap 1`).
 - `/compare <#1, #2>`: So sánh đa chiều các công việc (vd: `/compare 1, 2`).
-- `/cv [thông tin / #số]`: Sinh bản thảo CV chuẩn ATS từ hồ sơ hoặc ngôn ngữ tự nhiên (vd: `/cv`, `/cv 1`, `/cv 2 năm kinh nghiệm backend`).
+- `/cv [mô tả thêm]`: Sinh bản thảo CV chuẩn ATS từ hồ sơ ứng viên cá nhân (vd: `/cv`, `/cv 2 năm kinh nghiệm backend`).
 - `/profile` hoặc `/me`: Xem hồ sơ ứng viên cá nhân hiện tại.
 - `/saved`: Xem danh sách việc làm đã lưu.
 - `/clear` hoặc `/reset`: Đặt lại ngữ cảnh hội thoại và bộ lọc tìm kiếm.
@@ -136,7 +134,9 @@ def supervisor(state: AgentState) -> Command:
                 update={
                     "messages": [AIMessage(content=msg_text, name="responder")],
                     "search_ctx": {"criteria": {}, "result_job_ids": [], "source": "user"},
+                    "job_picker_options": None,
                     "session_summary": None,
+                    "summarized_msg_count": 0,
                     "user_preferences": prefs_update,
                     "next": "FINISH",
                     "hops": hops + 1,
@@ -191,45 +191,68 @@ def supervisor(state: AgentState) -> Command:
                 }
             )
 
+        if command_name in {"/websearch", "/web"}:
+            search_query = args if args else "Software Engineer"
+            return Command(
+                goto="job_search",
+                update={
+                    "messages": [HumanMessage(content=f"Hãy gọi search_jobs_on_web để tìm việc làm mới trực tiếp trên Web với tiêu chí: {search_query}")],
+                    "next": "job_search",
+                    "hops": hops + 1,
+                }
+            )
+
         if command_name == "/match":
-            target = f"job {args}" if args else "công việc gần nhất"
+            target = f"job {args}" if args else "công việc trong bối cảnh tìm kiếm"
             return Command(
                 goto="analysis",
                 update={
                     "messages": [HumanMessage(content=f"Đánh giá mức độ phù hợp với {target}")],
+                    "user_query": raw_cmd,
+                    "job_picker_options": None,
                     "next": "analysis",
                     "hops": hops + 1,
                 }
             )
 
         if command_name == "/gap":
-            target = f"job {args}" if args else "công việc gần nhất"
+            target = f"job {args}" if args else "công việc trong bối cảnh tìm kiếm"
             return Command(
                 goto="analysis",
                 update={
                     "messages": [HumanMessage(content=f"Phân tích lỗ hổng kỹ năng (skill gap) cho {target}")],
+                    "user_query": raw_cmd,
+                    "job_picker_options": None,
                     "next": "analysis",
                     "hops": hops + 1,
                 }
             )
 
         if command_name == "/compare":
-            target = args if args else "các công việc đã tìm thấy"
+            target = args if args else "các công việc trong bối cảnh tìm kiếm"
             return Command(
                 goto="analysis",
                 update={
                     "messages": [HumanMessage(content=f"So sánh các công việc {target}")],
+                    "user_query": raw_cmd,
+                    "job_picker_options": None,
                     "next": "analysis",
                     "hops": hops + 1,
                 }
             )
 
         if command_name == "/cv":
-            cv_prompt = f"Sinh bản thảo CV: {args}" if args else "Sinh bản thảo CV chuẩn từ hồ sơ ứng viên cá nhân"
+            cv_prompt = (
+                f"Sinh bản thảo CV chuẩn ATS từ hồ sơ ứng viên cá nhân (KHÔNG gắn target_job_id), kết hợp mô tả: {args}"
+                if args
+                else "Sinh bản thảo CV chuẩn ATS từ hồ sơ ứng viên cá nhân (KHÔNG gắn target_job_id)"
+            )
             return Command(
                 goto="analysis",
                 update={
                     "messages": [HumanMessage(content=cv_prompt)],
+                    "user_query": raw_cmd,
+                    "job_picker_options": None,
                     "next": "analysis",
                     "hops": hops + 1,
                 }
@@ -246,23 +269,14 @@ def supervisor(state: AgentState) -> Command:
             }
         )
 
-    # Long-term memory (Tầng 3): extract and persist implicit user preferences across threads
-    # ONLY when running in a persistent session (thread_id exists) and user is authenticated
+    # Long-term memory (Tầng 3): read persisted preferences (extraction runs once at API boundary)
     user_id = state.get("user_id")
-    thread_id = state.get("thread_id")
     user_preferences = state.get("user_preferences")
-    if user_id and thread_id and last_human_msg and isinstance(last_human_msg.content, str):
-        user_preferences = extract_and_save_user_preferences(str(user_id), last_human_msg.content)
-    elif user_id and not user_preferences:
+    if user_id and not user_preferences:
         user_preferences = get_user_long_term_preferences(str(user_id))
 
-    # Short-term session memory (Tầng 2): incremental summarization if dialogue exceeds window size
+    # Short-term session memory (Tầng 2): use existing summary on hot path (updated post-turn in background)
     session_summary = state.get("session_summary")
-    clean_dialogue = filter_dialogue_messages(messages)
-    if len(clean_dialogue) > DEFAULT_WINDOW_SIZE:
-        old_msgs, _ = partition_messages_for_window(clean_dialogue, window_size=DEFAULT_WINDOW_SIZE)
-        if old_msgs:
-            session_summary = summarize_conversation_turns(old_msgs, existing_summary=session_summary)
 
     # Format call messages using multi-tier memory (Long-term + Short-term summary + Sliding window)
     call_messages = build_memory_context_messages(

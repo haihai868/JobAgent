@@ -24,3 +24,4 @@ langchain-groq
 langchain-mistralai
 langgraph
 langgraph-checkpoint-sqlite
+tavily-python>=0.5.0

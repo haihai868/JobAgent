@@ -4,6 +4,7 @@ import type {
   ClarifyPayload,
   CVDraftResponse,
   JobComparisonResponse,
+  JobPickerPayload,
   MatchAnalysisResponse,
   PendingActionPayload,
   SkillGapAnalysisResponse,
@@ -403,6 +404,129 @@ export const ClarifyCard: React.FC<{
           </button>
         ))}
       </div>
+    </div>
+  );
+};
+
+export const JobPickerCard: React.FC<{
+  data: JobPickerPayload;
+  disabled?: boolean;
+  onSelectCommand: (cmdText: string) => void;
+}> = ({ data, disabled, onSelectCommand }) => {
+  const [selectedOrdinals, setSelectedOrdinals] = React.useState<number[]>([]);
+
+  const sourceBadge =
+    data.picker_source === 'saved'
+      ? 'Việc làm đã lưu gần nhất'
+      : data.picker_source === 'random'
+        ? 'Gợi ý ngẫu nhiên'
+        : 'Bối cảnh tìm kiếm hiện tại';
+
+  const commandTitle =
+    data.command === '/match'
+      ? 'Chọn công việc để đánh giá độ phù hợp'
+      : data.command === '/gap'
+        ? 'Chọn công việc để phân tích khoảng cách kỹ năng'
+        : 'Chọn công việc để so sánh đa chiều';
+
+  const toggleOrdinal = (ordinal: number) => {
+    setSelectedOrdinals((prev) => {
+      if (prev.includes(ordinal)) {
+        return prev.filter((item) => item !== ordinal);
+      }
+      if (prev.length >= data.max_select) {
+        return prev;
+      }
+      return [...prev, ordinal];
+    });
+  };
+
+  return (
+    <div className="artifact-card">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <strong style={{ fontSize: 13 }}>{commandTitle}</strong>
+        <span className="badge badge-accent">{sourceBadge}</span>
+      </div>
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {data.items.map((item) => {
+          const isSelected = selectedOrdinals.includes(item.ordinal);
+          return (
+            <button
+              key={item.id}
+              type="button"
+              disabled={disabled}
+              onClick={() => {
+                if (data.multi_select) {
+                  toggleOrdinal(item.ordinal);
+                } else {
+                  onSelectCommand(`${data.command} ${item.ordinal}`);
+                }
+              }}
+              style={{
+                textAlign: 'left',
+                padding: '8px 10px',
+                borderRadius: 'var(--radius-sm)',
+                backgroundColor: isSelected ? 'var(--color-bg-app)' : 'var(--color-bg-elevated)',
+                border: isSelected
+                  ? '1px solid var(--color-brand-text)'
+                  : '1px solid var(--color-border-subtle)',
+                cursor: disabled ? 'not-allowed' : 'pointer',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--color-text-primary)' }}>
+                  #{item.ordinal} {item.title}
+                </span>
+                <span className="badge" style={{ fontSize: 10.5 }}>
+                  {data.multi_select ? (isSelected ? 'Đã chọn' : 'Chọn') : `${data.command} ${item.ordinal}`}
+                </span>
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--color-text-muted)' }}>
+                {item.company}
+                {item.location ? ` • ${item.location}` : ''}
+                {item.is_remote ? ' • Remote' : ''}
+                {item.is_saved ? ' • Đã lưu' : ''}
+              </div>
+              {item.required_skills.length > 0 && (
+                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                  {item.required_skills.slice(0, 3).map((sk) => (
+                    <span key={sk} className="badge" style={{ fontSize: 10.5, padding: '1px 6px' }}>
+                      {sk}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {data.multi_select && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            disabled={disabled || selectedOrdinals.length < data.min_select}
+            onClick={() => onSelectCommand(`/compare ${selectedOrdinals.join(', ')}`)}
+          >
+            So sánh {selectedOrdinals.length} công việc đã chọn
+          </button>
+          {data.items.length >= 2 && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={disabled}
+              onClick={() => onSelectCommand('/compare 1, 2')}
+            >
+              So sánh Top 2
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 };

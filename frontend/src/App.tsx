@@ -26,17 +26,23 @@ import { ApiError, tokenStorage } from './services/apiClient';
 import type {
   CandidateProfileResponse,
   CandidateProfileUpdate,
+  ChatThreadSummary,
   CVDraftResponse,
   CVResponse,
   JobComparisonResponse,
   JobDetailResponse,
   JobItemResponse,
+  JobPickerOption,
   NotificationResponse,
   SavedJobResponse,
   UserResponse,
 } from './types/api';
 import { AuthModal } from './components/auth/AuthModal';
-import { ChatbotDrawer, type ChatMessageItem } from './components/assistant/ChatbotDrawer';
+import {
+  ChatbotDrawer,
+  type ChatbotDrawerView,
+  type ChatMessageItem,
+} from './components/assistant/ChatbotDrawer';
 import { JobsView } from './components/jobs/JobsView';
 import { JobDetailSlideOver } from './components/jobs/JobDetailSlideOver';
 import { CVsView } from './components/cv/CVsView';
@@ -64,6 +70,7 @@ interface ToastMessage {
 
 const THEME_KEY = 'jobagent_theme';
 const THREAD_KEY = 'jobagent_thread_id';
+const GUEST_CHAT_KEY = 'jobagent_guest_chat';
 
 function getOrCreateThreadId(): string {
   const existing = localStorage.getItem(THREAD_KEY);
@@ -77,7 +84,7 @@ const WELCOME_MSG: ChatMessageItem = {
   id: 'welcome',
   role: 'assistant',
   content:
-    'Xin chào! Tôi là Chatbot AI của JobAgent. Bạn có thể bấm trực tiếp các nút phân tích trên thẻ công việc, hoặc gõ / để dùng nhanh các lệnh /match, /gap, /cv, /compare.',
+    'Xin chào! Tôi là Chatbot AI của JobAgent.\n• Tìm việc ngay trong chat bằng /search <từ khóa> hoặc /websearch <từ khóa> — kết quả sẽ hiển thị từ #1 đến #5 ở thanh Ngữ cảnh tham chiếu.\n• Gõ lệnh kèm số thứ tự hoặc tên công ty: /match 1, /gap FPT, /compare 1, 2 (hoặc gõ @ để chọn nhanh). Khi chưa có kết quả tìm kiếm, tôi sẽ tự gợi ý việc làm đã lưu gần nhất hoặc ngẫu nhiên.\n• Riêng lệnh /cv luôn tạo bản thảo CV chuẩn từ hồ sơ cá nhân của bạn.',
 };
 
 export function App() {
@@ -124,10 +131,15 @@ export function App() {
 
   // Chatbot AI Drawer
   const [chatOpen, setChatOpen] = useState(true);
+  const [drawerView, setDrawerView] = useState<ChatbotDrawerView>('chat');
   const [threadId, setThreadId] = useState<string>(() => getOrCreateThreadId());
   const [messages, setMessages] = useState<ChatMessageItem[]>([WELCOME_MSG]);
   const [isSendingChat, setIsSendingChat] = useState(false);
   const [activeJob, setActiveJob] = useState<{ job: JobItemResponse; index: number } | null>(null);
+  const [chatContextJobs, setChatContextJobs] = useState<JobPickerOption[]>([]);
+  const [chatContextSource, setChatContextSource] = useState<'user' | 'cv' | 'saved' | 'random' | null>(null);
+  const [threads, setThreads] = useState<ChatThreadSummary[]>([]);
+  const [loadingThreads, setLoadingThreads] = useState(false);
 
   // Toasts
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -152,6 +164,7 @@ export function App() {
       skills?: string[];
       remote?: boolean | null;
       useProfile?: boolean;
+      searchMode?: 'db' | 'web' | 'hybrid';
       page?: number;
     }) => {
       setLoadingJobs(true);
@@ -162,6 +175,7 @@ export function App() {
           skills: params?.skills && params.skills.length > 0 ? params.skills : undefined,
           remote: params?.remote ?? undefined,
           use_candidate_profile: Boolean(params?.useProfile),
+          search_mode: params?.searchMode || 'db',
           page: params?.page || 1,
           page_size: 10,
         });
@@ -203,7 +217,53 @@ export function App() {
     }
   }, []);
 
+  const hydrateThread = useCallback(async (targetThreadId: string) => {
+    try {
+      const detail = await agentApi.getThreadDetail(targetThreadId);
+      const restored: ChatMessageItem[] = [
+        WELCOME_MSG,
+        ...detail.messages.map((m) => ({
+          id: m.id,
+          role: m.role,
+          content: m.content,
+          response: m.payload || undefined,
+          hitlState: m.payload?.hitl_state ?? undefined,
+        })),
+      ];
+      setMessages(restored);
+      setChatContextJobs(detail.search_context_jobs || []);
+      setChatContextSource(detail.search_context_source ?? null);
+    } catch {
+      // Brand-new thread without saved messages yet
+      setMessages([WELCOME_MSG]);
+      setChatContextJobs([]);
+      setChatContextSource(null);
+    }
+  }, []);
+
+  const loadUserThreads = useCallback(async (): Promise<ChatThreadSummary[]> => {
+    setLoadingThreads(true);
+    try {
+      const res = await agentApi.listThreads();
+      const list = res.threads || [];
+      setThreads(list);
+      return list;
+    } catch {
+      setThreads([]);
+      return [];
+    } finally {
+      setLoadingThreads(false);
+    }
+  }, []);
+
+  const handleRefreshThreads = useCallback(() => {
+    if (user) {
+      void loadUserThreads();
+    }
+  }, [user, loadUserThreads]);
+
   useEffect(() => {
+    const initialThreadId = getOrCreateThreadId();
     void fetchJobs({ page: 1 });
     if (tokenStorage.getAccess()) {
       authApi
@@ -211,23 +271,75 @@ export function App() {
         .then((u) => {
           setUser(u);
           void loadUserWorkspace();
+          void loadUserThreads().then((list) => {
+            if (list.some((t) => t.thread_id === initialThreadId)) {
+              void hydrateThread(initialThreadId);
+            }
+          });
         })
         .catch(() => {
           tokenStorage.clear();
           setUser(null);
         });
+    } else {
+      try {
+        const raw = sessionStorage.getItem(GUEST_CHAT_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as {
+            threadId?: string;
+            messages?: ChatMessageItem[];
+            chatContextJobs?: JobPickerOption[];
+            chatContextSource?: 'user' | 'cv' | 'saved' | 'random' | null;
+          };
+          if (parsed.threadId === initialThreadId && Array.isArray(parsed.messages) && parsed.messages.length > 0) {
+            setMessages(parsed.messages);
+            setChatContextJobs(parsed.chatContextJobs || []);
+            setChatContextSource(parsed.chatContextSource ?? null);
+          }
+        }
+      } catch {
+        // ignore invalid guest snapshot
+      }
     }
-  }, [fetchJobs, loadUserWorkspace]);
+  }, [fetchJobs, loadUserWorkspace, loadUserThreads, hydrateThread]);
+
+  useEffect(() => {
+    if (user) return;
+    try {
+      sessionStorage.setItem(
+        GUEST_CHAT_KEY,
+        JSON.stringify({ threadId, messages, chatContextJobs, chatContextSource }),
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [user, threadId, messages, chatContextJobs, chatContextSource]);
 
   const handleAuthenticated = async (u: UserResponse) => {
     setUser(u);
+    sessionStorage.removeItem(GUEST_CHAT_KEY);
+    const fresh = crypto.randomUUID();
+    localStorage.setItem(THREAD_KEY, fresh);
+    setThreadId(fresh);
+    setMessages([WELCOME_MSG]);
+    setChatContextJobs([]);
+    setChatContextSource(null);
     pushToast(`Chào mừng ${u.full_name || u.email} quay trở lại.`);
-    await Promise.all([loadUserWorkspace(), fetchJobs({ page: jobsPage })]);
+    await Promise.all([loadUserWorkspace(), loadUserThreads(), fetchJobs({ page: jobsPage })]);
   };
 
   const handleLogout = () => {
     authApi.logout();
+    sessionStorage.removeItem(GUEST_CHAT_KEY);
+    const fresh = crypto.randomUUID();
+    localStorage.setItem(THREAD_KEY, fresh);
     setUser(null);
+    setThreadId(fresh);
+    setMessages([WELCOME_MSG]);
+    setChatContextJobs([]);
+    setChatContextSource(null);
+    setThreads([]);
+    setActiveJob(null);
     setSavedJobs([]);
     setCvs([]);
     setProfile(null);
@@ -327,6 +439,7 @@ export function App() {
 
     setActiveJob({ job: asJobItem, index });
     setChatOpen(true);
+    setDrawerView('chat');
     setIsSendingChat(true);
 
     const userPrompt =
@@ -404,6 +517,16 @@ export function App() {
       ]);
       if (res.cv_draft) setCvDraft(res.cv_draft);
       if (res.job_comparison) setComparison(res.job_comparison);
+      if (res.search_context_jobs !== undefined && res.search_context_jobs !== null) {
+        setChatContextJobs(res.search_context_jobs);
+        setChatContextSource(res.search_context_source ?? null);
+      } else if (/^\/(clear|reset)(\s+all)?$/i.test(query.trim())) {
+        setChatContextJobs([]);
+        setChatContextSource(null);
+      }
+      if (user) {
+        void loadUserThreads();
+      }
     } catch (err) {
       const msg = err instanceof ApiError ? err.detail : 'Không thể gửi tin nhắn tới Chatbot AI.';
       setMessages((prev) => [...prev, { id: `err-${Date.now()}`, role: 'assistant', content: msg }]);
@@ -418,7 +541,31 @@ export function App() {
     setThreadId(fresh);
     setMessages([WELCOME_MSG]);
     setActiveJob(null);
+    setChatContextJobs([]);
+    setChatContextSource(null);
+    sessionStorage.removeItem(GUEST_CHAT_KEY);
     pushToast('Đã bắt đầu phiên hội thoại mới.');
+  };
+
+  const handleSelectThread = async (targetThreadId: string) => {
+    localStorage.setItem(THREAD_KEY, targetThreadId);
+    setThreadId(targetThreadId);
+    setActiveJob(null);
+    await hydrateThread(targetThreadId);
+  };
+
+  const handleDeleteThread = async (targetThreadId: string) => {
+    try {
+      await agentApi.deleteThread(targetThreadId);
+      setThreads((prev) => prev.filter((t) => t.thread_id !== targetThreadId));
+      if (targetThreadId === threadId) {
+        await handleResetThread();
+      } else {
+        pushToast('Đã xóa đoạn hội thoại.');
+      }
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.detail : 'Không thể xóa đoạn hội thoại.', false);
+    }
   };
 
   // CV & Profile Handlers
@@ -785,19 +932,29 @@ export function App() {
         <ChatbotDrawer
           isOpen={chatOpen}
           onClose={() => setChatOpen(false)}
+          drawerView={drawerView}
+          onChangeDrawerView={setDrawerView}
           isAuthenticated={Boolean(user)}
           threadId={threadId}
           messages={messages}
           setMessages={setMessages}
           activeJob={activeJob}
           onClearActiveJob={() => setActiveJob(null)}
-          availableJobs={availableJobsPool}
+          chatContextJobs={chatContextJobs}
+          chatContextSource={chatContextSource}
+          threads={threads}
+          loadingThreads={loadingThreads}
+          onSelectThread={(id) => handleSelectThread(id)}
+          onDeleteThread={(id) => handleDeleteThread(id)}
+          onRefreshThreads={handleRefreshThreads}
           onResetThread={() => void handleResetThread()}
           onSendQuery={handleSendChat}
           onActionCompleted={() => {
             if (user) void loadUserWorkspace();
             void fetchJobs({ page: jobsPage });
           }}
+          onOpenJobDetail={(id) => void handleOpenDetail(id)}
+          onRequireAuth={() => setAuthOpen(true)}
           onCopyText={(txt) => void handleCopyText(txt)}
           onDownloadMarkdown={handleDownloadMarkdown}
           isSending={isSendingChat}

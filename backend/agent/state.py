@@ -8,7 +8,7 @@ class SearchContext(TypedDict, total=False):
     """Context holding the most recent search parameters and results."""
     criteria: dict[str, Any]
     result_job_ids: list[str]
-    source: Literal["user", "cv"]
+    source: Literal["user", "cv", "saved", "random"]
     items: Optional[list[dict[str, Any]]]
 
 
@@ -39,6 +39,11 @@ class AgentState(MessagesState):
     user_id: Optional[str]
     final_answer: Optional[str]
     search_ctx: Optional[SearchContext]
+    job_picker_options: Optional[dict[str, Any]]
+    fit_analysis: Optional[dict[str, Any]]
+    skill_gap_analysis: Optional[dict[str, Any]]
+    job_comparison: Optional[dict[str, Any]]
+    cv_draft: Optional[dict[str, Any]]
     hops: int
     error: Optional[str]
     missing_fields: Optional[List[str]]
@@ -52,6 +57,7 @@ class AgentState(MessagesState):
 
     # Short-term Session Memory (Tầng 2: Incremental conversation summary)
     session_summary: Optional[str]
+    summarized_msg_count: Optional[int]
 
     # Long-term Persistent Memory (Tầng 3: Cross-session preferences & facts)
     user_preferences: Optional[UserPreferences]
