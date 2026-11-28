@@ -1,9 +1,10 @@
 import os
 from pathlib import Path
-from typing import List
-from pydantic import model_validator
+from typing import Any, List
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+_BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 _WEAK_SECRET_KEYS = {"", "secret-key", "secret", "changeme", "dev-secret", "replace-me"}
 
 
@@ -44,17 +45,34 @@ class Settings(BaseSettings):
         return origins or ["http://localhost:5173", "http://127.0.0.1:5173"]
     
     # Database
-    # Defaults to SQLite if PostgreSQL is not specified
-    DATABASE_URL: str = "sqlite:///./jobagent.db"
-    
+    # Anchor SQLite DB inside backend/ so running from repo root or backend/ uses the same file
+    DATABASE_URL: str = f"sqlite:///{(_BACKEND_DIR / 'jobagent.db').as_posix()}"
+
     # File Storage
-    STORAGE_DIR: str = str(Path(__file__).resolve().parent.parent.parent / "storage")
+    STORAGE_DIR: str = str(_BACKEND_DIR / "storage")
     MAX_UPLOAD_SIZE_MB: int = 10
     ALLOWED_EXTENSIONS: list[str] = [".pdf", ".docx"]
-    
-    # Job Provider Integration Settings
-    JOB_PROVIDER_API_KEY: str = ""
-    JOB_PROVIDER_BASE_URL: str = "https://jsearch.p.rapidapi.com"
+
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def resolve_relative_sqlite_url(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            trimmed = value.strip()
+            if trimmed.startswith("sqlite:///./"):
+                rel_part = trimmed[len("sqlite:///./"):]
+                return f"sqlite:///{(_BACKEND_DIR / rel_part).as_posix()}"
+            return trimmed
+        return value
+
+    @field_validator("STORAGE_DIR", mode="before")
+    @classmethod
+    def resolve_relative_storage_dir(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            trimmed = value.strip()
+            if trimmed:
+                p = Path(trimmed)
+                return str(p if p.is_absolute() else (_BACKEND_DIR / p).resolve())
+        return value
 
     # Tavily Web Job Search Integration (IMP-09B)
     TAVILY_API_KEY: str = ""
@@ -74,6 +92,11 @@ class Settings(BaseSettings):
     LLM_TEMPERATURE: float = 0.1
     LLM_TIMEOUT: int = 60
     LLM_MAX_RETRIES: int = 3
+
+    @field_validator("LLM_MODEL", mode="before")
+    @classmethod
+    def strip_llm_model(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
 
     # Provider API Keys & Base URLs
     GEMINI_API_KEY: str = ""

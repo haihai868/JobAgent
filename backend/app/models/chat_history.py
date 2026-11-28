@@ -1,12 +1,9 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import Column, String, Text, DateTime, JSON, Uuid, ForeignKey
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import Column, String, Text, DateTime, Uuid, ForeignKey
 from sqlalchemy.orm import relationship
 
-from app.core.database import Base
-
-JsonType = JSON().with_variant(JSONB(), "postgresql")
+from app.core.database import Base, JsonType
 
 
 class ConversationThread(Base):

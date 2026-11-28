@@ -73,13 +73,12 @@ class Route(BaseModel):
     reason: str
     is_multi_intent: bool = False
 
-    # For analysis agent
-    analysis_mode: Literal["match", "gap", "both"] = "both"
-    # Reference to a specific job: "this", "2", "first", or None
-    job_ref: Optional[str] = None
 
-
-supervisor_llm = model.with_structured_output(Route)
+supervisor_llm = (
+    model.with_structured_output(Route)
+    if model and hasattr(model, "with_structured_output")
+    else None
+)
 
 
 def supervisor(state: AgentState) -> Command:
@@ -90,8 +89,14 @@ def supervisor(state: AgentState) -> Command:
     if hops >= 6 or state.get("error"):
         return Command(goto="responder")
 
-    # If the last message is from a worker agent that just finished, route to responder
-    if messages and isinstance(messages[-1], AIMessage) and messages[-1].name in {"job_search", "write_db_agent", "write_agent", "analysis"}:
+    # Single-intent workers already completed -> route directly to responder.
+    # For is_multi_intent=True, let supervisor re-evaluate worker results to run the next step.
+    if (
+        not state.get("is_multi_intent")
+        and messages
+        and isinstance(messages[-1], AIMessage)
+        and messages[-1].name in {"job_search", "write_db_agent", "analysis"}
+    ):
         return Command(
             goto="responder",
             update={"next": "FINISH", "hops": hops + 1}
@@ -290,6 +295,19 @@ def supervisor(state: AgentState) -> Command:
     if call_messages and isinstance(call_messages[-1], AIMessage):
         call_messages.append(HumanMessage(content="Evaluate the state and select the next agent or FINISH."))
 
+    if not supervisor_llm:
+        return Command(
+            goto="responder",
+            update={
+                "next": "FINISH",
+                "is_multi_intent": False,
+                "hops": hops + 1,
+                "error": None
+                if (messages and isinstance(messages[-1], AIMessage) and messages[-1].name)
+                else "LLM provider is not configured.",
+            },
+        )
+
     decision = supervisor_llm.invoke(call_messages)
 
     goto = "responder" if decision.next == "FINISH" else decision.next
@@ -298,7 +316,7 @@ def supervisor(state: AgentState) -> Command:
         update={
             "next": decision.next,
             "missing_fields": decision.missing_fields,
-            "is_multi_intent": decision.is_multi_intent,
+            "is_multi_intent": False if decision.next == "FINISH" else decision.is_multi_intent,
             "session_summary": session_summary,
             "user_preferences": user_preferences,
             "hops": hops + 1,

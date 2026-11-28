@@ -1,15 +1,30 @@
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
-from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from agent.checkpoint_adapter import get_checkpoint_adapter
+from app.core.exceptions import NotFoundError
 from app.models.chat_history import ConversationMessage, ConversationThread
 from app.services.smart_job_resolver import SmartJobResolver
+
+logger = logging.getLogger(__name__)
+_SYNCED_LEGACY_USERS: set[uuid.UUID] = set()
+
+
+def clear_legacy_sync_cache() -> None:
+    """Clear per-user cache tracking legacy checkpoint backfill."""
+    _SYNCED_LEGACY_USERS.clear()
 
 
 class ChatHistoryService:
     """Persists and retrieves per-user Chatbot AI conversation threads, messages, and search_ctx."""
+
+    @classmethod
+    def clear_legacy_sync_cache(cls) -> None:
+        """Reset cached user IDs for legacy SqliteSaver thread backfill."""
+        clear_legacy_sync_cache()
 
     @staticmethod
     def _build_thread_title(query: str) -> str:
@@ -139,26 +154,28 @@ class ChatHistoryService:
         db: Session,
         user_id: uuid.UUID,
     ) -> None:
-        """Backfill older LangGraph SqliteSaver threads belonging strictly to `user_id`."""
+        """Backfill older LangGraph SqliteSaver threads belonging strictly to `user_id` (once per user)."""
+        if user_id in _SYNCED_LEGACY_USERS:
+            return
         try:
-            from agent.graph import graph, conn as checkpointer_conn
             from agent.memory import filter_dialogue_messages
 
+            adapter = get_checkpoint_adapter()
             target_variants = {str(user_id).lower(), user_id.hex.lower()}
             existing_tids = {
                 row[0] for row in db.query(ConversationThread.thread_id).all()
             }
-            cur = checkpointer_conn.cursor()
-            rows = cur.execute("SELECT DISTINCT thread_id FROM checkpoints").fetchall()
-            candidate_tids = [r[0] for r in rows if r and r[0] and r[0] not in existing_tids]
+            candidate_tids = [
+                tid for tid in adapter.list_thread_ids() if tid and tid not in existing_tids
+            ]
             if not candidate_tids:
+                _SYNCED_LEGACY_USERS.add(user_id)
                 return
 
             imported = False
             now = datetime.now(timezone.utc)
             for tid in candidate_tids:
-                snap = graph.get_state({"configurable": {"thread_id": tid}})
-                vals = (snap.values if snap else None) or {}
+                vals = adapter.get_state_values(tid)
                 raw_uid = vals.get("user_id")
                 if not raw_uid:
                     continue
@@ -208,7 +225,9 @@ class ChatHistoryService:
 
             if imported:
                 db.commit()
+            _SYNCED_LEGACY_USERS.add(user_id)
         except Exception:
+            logger.warning("Failed to sync legacy checkpoints for user_id=%s", user_id, exc_info=True)
             db.rollback()
 
     @classmethod
@@ -263,10 +282,7 @@ class ChatHistoryService:
             .first()
         )
         if thread is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Không tìm thấy đoạn hội thoại này.",
-            )
+            raise NotFoundError("Không tìm thấy đoạn hội thoại này.")
 
         ctx = thread.search_ctx_json
         ctx_jobs = SmartJobResolver.load_jobs_in_ctx(db, ctx) if ctx else []
@@ -311,18 +327,11 @@ class ChatHistoryService:
             .first()
         )
         if thread is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Không tìm thấy đoạn hội thoại này.",
-            )
+            raise NotFoundError("Không tìm thấy đoạn hội thoại này.")
         db.delete(thread)
         db.commit()
 
         try:
-            from agent.graph import conn as checkpointer_conn
-
-            with checkpointer_conn:
-                checkpointer_conn.execute("DELETE FROM checkpoints WHERE thread_id = ?", (thread_id,))
-                checkpointer_conn.execute("DELETE FROM writes WHERE thread_id = ?", (thread_id,))
+            get_checkpoint_adapter().delete_thread(thread_id)
         except Exception:
-            pass
+            logger.warning("Failed to delete checkpointer state for thread_id=%s", thread_id, exc_info=True)

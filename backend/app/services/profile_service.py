@@ -1,9 +1,9 @@
 import uuid
 from sqlalchemy.orm import Session
-from fastapi import HTTPException, status
 from app.models.profile import CandidateProfile
 from app.schemas.profile import CandidateProfileUpdate
 from app.services.taxonomy_service import TaxonomyService
+from agent.memory import invalidate_long_term_memory_cache
 
 
 class ProfileService:
@@ -51,4 +51,5 @@ class ProfileService:
 
         db.commit()
         db.refresh(profile)
+        invalidate_long_term_memory_cache(str(user_id))
         return profile

@@ -1,15 +1,29 @@
+import logging
 import os
 import uuid
 from pathlib import Path
 from typing import List, Optional
 from sqlalchemy.orm import Session
-from fastapi import UploadFile, HTTPException, status
+from fastapi import UploadFile
+from app.core.exceptions import AppError, BadRequestError, InternalServerError, NotFoundError
 from app.models.cv import CV
 from app.models.profile import CandidateProfile
 from app.core.config import settings
 from app.integrations.document.pdf_parser import PDFParser
 from app.integrations.document.docx_parser import DocxParser
 from app.services.profile_extraction_service import ProfileExtractionService
+from agent.memory import invalidate_long_term_memory_cache
+
+logger = logging.getLogger(__name__)
+
+
+def _has_valid_magic_bytes(file_ext: str, header: bytes) -> bool:
+    """Validate uploaded file signature matches its extension."""
+    if file_ext == ".pdf":
+        return header.lstrip().startswith(b"%PDF")
+    if file_ext == ".docx":
+        return header.startswith((b"PK\x03\x04", b"PK\x05\x06"))
+    return True
 
 
 class CVService:
@@ -27,56 +41,81 @@ class CVService:
         - CV and CandidateProfile are stored independently.
         - update_profile: optional flag indicating whether to update CandidateProfile from this CV.
         """
-        # 1. Validate file extension
-        file_ext = Path(file.filename).suffix.lower()
+        # 1. Validate filename & file extension against path traversal
+        if not file or not file.filename or not str(file.filename).strip():
+            raise BadRequestError("Missing uploaded file name.")
+        safe_filename = Path(str(file.filename)).name
+        if not safe_filename:
+            raise BadRequestError("Invalid uploaded file name.")
+
+        file_ext = Path(safe_filename).suffix.lower()
         if file_ext not in settings.ALLOWED_EXTENSIONS:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Unsupported file format. Accepted formats: {', '.join(settings.ALLOWED_EXTENSIONS)}"
+            raise BadRequestError(
+                f"Unsupported file format. Accepted formats: {', '.join(settings.ALLOWED_EXTENSIONS)}"
             )
 
-        # 2. Ensure user-specific storage directory exists
-        user_storage_dir = Path(settings.STORAGE_DIR) / str(user_id)
+        # 2. Ensure user-specific storage directory exists and confine destination path
+        user_storage_dir = (Path(settings.STORAGE_DIR) / str(user_id)).resolve()
         os.makedirs(user_storage_dir, exist_ok=True)
 
         # 3. Generate unique filename to prevent collisions
-        unique_file_name = f"{uuid.uuid4().hex}_{file.filename}"
-        destination_path = user_storage_dir / unique_file_name
+        unique_file_name = f"{uuid.uuid4().hex}_{safe_filename}"
+        destination_path = (user_storage_dir / unique_file_name).resolve()
+        if not destination_path.is_relative_to(user_storage_dir):
+            raise BadRequestError("Invalid destination path.")
 
-        # 4. Stream file to disk and validate file size
+        # 4. Stream file to disk, verify magic bytes and validate file size
         file_size = 0
         try:
             with open(destination_path, "wb") as buffer:
                 while chunk := file.file.read(1024 * 1024):  # 1MB per chunk
+                    if file_size == 0 and not _has_valid_magic_bytes(file_ext, chunk[:16]):
+                        buffer.close()
+                        os.remove(destination_path)
+                        raise BadRequestError(f"Invalid file content for {file_ext} format.")
                     file_size += len(chunk)
                     if file_size > settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024:
                         buffer.close()
                         os.remove(destination_path)
-                        raise HTTPException(
-                            status_code=status.HTTP_400_BAD_REQUEST,
-                            detail=f"File size exceeds the maximum allowed limit ({settings.MAX_UPLOAD_SIZE_MB}MB)."
+                        raise BadRequestError(
+                            f"File size exceeds the maximum allowed limit ({settings.MAX_UPLOAD_SIZE_MB}MB)."
                         )
                     buffer.write(chunk)
-        except HTTPException:
+            if file_size == 0:
+                if destination_path.exists():
+                    os.remove(destination_path)
+                raise BadRequestError("Uploaded file is empty.")
+        except AppError:
             raise
         except Exception as e:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Failed to store CV file: {str(e)}"
-            )
+            if destination_path.exists():
+                try:
+                    os.remove(destination_path)
+                except OSError:
+                    pass
+            raise InternalServerError("Failed to store CV file.") from e
 
-        # 5. Create CV record in database with PROCESSING status
+        # 5. Create CV record in database (clean up physical file if DB fails)
         cv_record = CV(
             user_id=user_id,
-            file_name=file.filename,
+            file_name=safe_filename,
             file_path=str(destination_path),
             file_type=file_ext.replace(".", ""),
             file_size=file_size,
             status="PROCESSING"
         )
-        db.add(cv_record)
-        db.commit()
-        db.refresh(cv_record)
+        try:
+            db.add(cv_record)
+            db.commit()
+            db.refresh(cv_record)
+        except Exception:
+            db.rollback()
+            if destination_path.exists():
+                try:
+                    os.remove(destination_path)
+                except OSError:
+                    pass
+            raise
 
         # 6. Extract text and verify readability of the file
         if file_ext == ".pdf":
@@ -122,6 +161,7 @@ class CVService:
             else:
                 db.add(extracted)
             db.commit()
+            invalidate_long_term_memory_cache(str(user_id))
 
         try:
             from app.services.notification_service import NotificationService
@@ -130,7 +170,7 @@ class CVService:
                     db=db,
                     user_id=user_id,
                     title="Đồng bộ Profile từ CV thành công",
-                    content=f"Dữ liệu từ '{filename}' đã được trích xuất và cập nhật vào Hồ sơ cá nhân của bạn.",
+                    content=f"Dữ liệu từ '{cv_record.file_name}' đã được trích xuất và cập nhật vào Hồ sơ cá nhân của bạn.",
                     type="CV_PARSED",
                     link="/profile",
                     metadata={"cv_id": str(cv_record.id)},
@@ -140,13 +180,13 @@ class CVService:
                     db=db,
                     user_id=user_id,
                     title="Tải lên CV thành công",
-                    content=f"Tệp CV '{filename}' đã được lưu trữ an toàn.",
+                    content=f"Tệp CV '{cv_record.file_name}' đã được lưu trữ an toàn.",
                     type="CV_PARSED",
                     link="/cvs",
                     metadata={"cv_id": str(cv_record.id)},
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("cv_upload_notification_failed user_id=%s cv_id=%s err=%s", user_id, cv_record.id, exc)
 
         db.commit()
         db.refresh(cv_record)
@@ -162,10 +202,7 @@ class CVService:
         """Retrieve details of a specific CV belonging to the user."""
         cv = db.query(CV).filter(CV.id == cv_id, CV.user_id == user_id).first()
         if not cv:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="CV not found or you do not have permission to access it."
-            )
+            raise NotFoundError("CV not found or you do not have permission to access it.")
         return cv
 
     @staticmethod
@@ -179,17 +216,14 @@ class CVService:
         """
         cv = db.query(CV).filter(CV.id == cv_id, CV.user_id == user_id).first()
         if not cv:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="CV to delete was not found."
-            )
+            raise NotFoundError("CV to delete was not found.")
 
         # Remove physical file if it exists
         if os.path.exists(cv.file_path):
             try:
                 os.remove(cv.file_path)
             except Exception as e:
-                print(f"Warning: Could not delete physical file {cv.file_path}: {e}")
+                logger.warning("Could not delete physical file %s: %s", cv.file_path, e)
 
         # Delete database record
         db.delete(cv)
@@ -200,16 +234,13 @@ class CVService:
         db: Session,
         cv_id: uuid.UUID,
         user_id: uuid.UUID
-    ) -> dict:
+    ) -> CandidateProfile:
         """
         Manually request extraction from an existing stored CV into Profile.
         """
         cv = db.query(CV).filter(CV.id == cv_id, CV.user_id == user_id).first()
         if not cv:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="CV not found."
-            )
+            raise NotFoundError("CV not found.")
         if cv.file_type == "pdf":
             parser = PDFParser()
         elif cv.file_type == "docx":
@@ -220,17 +251,18 @@ class CVService:
         raw_text = ""
         if cv.file_path and os.path.exists(cv.file_path) and parser:
             raw_text = parser.parse(cv.file_path) or ""
-        
+
         if not raw_text or len(raw_text.strip()) < 10:
-            raw_text = f"Hồ sơ ứng viên từ tệp {cv.file_name}. Kỹ năng chuyên môn công nghệ phần mềm, lập trình Python, Web development và giải quyết vấn đề kỹ thuật."
+            raw_text = f"Hồ sơ ứng viên từ tệp {cv.file_name}."
 
         profile_extraction_service = ProfileExtractionService()
-        new_profile = profile_extraction_service.extract(user_id, raw_text)
+        new_profile = profile_extraction_service.extract(user_id, raw_text, db=db)
 
         profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == user_id).first()
 
         if not profile:
             db.add(new_profile)
+            profile = new_profile
         else:
             profile.summary = new_profile.summary
             profile.target_roles = new_profile.target_roles
@@ -242,5 +274,6 @@ class CVService:
             profile.languages = new_profile.languages
         db.commit()
         db.refresh(profile)
-        
+        invalidate_long_term_memory_cache(str(user_id))
+
         return profile

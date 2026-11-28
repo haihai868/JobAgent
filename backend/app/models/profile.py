@@ -1,12 +1,8 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import Column, String, Text, DateTime, ForeignKey, JSON, Uuid
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import Column, String, Text, DateTime, ForeignKey, Uuid
 from sqlalchemy.orm import relationship
-from app.core.database import Base
-
-# Support JSONB on PostgreSQL and standard JSON on SQLite
-JsonType = JSON().with_variant(JSONB(), "postgresql")
+from app.core.database import Base, JsonType
 
 
 class CandidateProfile(Base):

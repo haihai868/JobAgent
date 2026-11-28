@@ -18,9 +18,11 @@ Architecture:
 """
 
 import json
+import logging
 import os
 import re
 import sqlite3
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -31,6 +33,8 @@ from langgraph.store.memory import InMemoryStore
 
 from app.integrations.llm import model, is_llm_configured
 
+logger = logging.getLogger(__name__)
+
 # Default constants based on system specifications
 DEFAULT_WINDOW_SIZE = 6  # 3 full Human <-> Assistant dialogue turns
 MAX_TOKEN_BUDGET = 3000
@@ -39,23 +43,25 @@ SUMMARY_BATCH_SIZE = 4  # Summarize only when >= 4 newly evicted messages accumu
 MAX_EPISODIC_EVENTS = 10
 LTM_CACHE_TTL_SECONDS = 60.0
 
-# Resolve default SQLite path relative to backend/ so CWD does not cause split DB files
+# Resolve default SQLite path relative to backend/ (or AGENT_MEMORY_DB_PATH override for isolated tests)
 _BACKEND_DIR = Path(__file__).resolve().parent.parent
-DEFAULT_MEMORY_DB_PATH = str(_BACKEND_DIR / "chat_history.sqlite")
+DEFAULT_MEMORY_DB_PATH = os.getenv("AGENT_MEMORY_DB_PATH") or str(_BACKEND_DIR / "chat_history.sqlite")
 
 # In-memory LTM block cache: {(user_id, store_id): (expires_at, block_text)}
 _LTM_BLOCK_CACHE: Dict[Tuple[str, int], Tuple[float, str]] = {}
+_LTM_CACHE_LOCK = threading.Lock()
 
 
 def invalidate_long_term_memory_cache(user_id: Optional[str] = None) -> None:
     """Invalidate cached Long-Term Memory blocks for a user (or all users if None)."""
-    if user_id is None:
-        _LTM_BLOCK_CACHE.clear()
-        return
-    uid_str = str(user_id)
-    keys_to_delete = [k for k in _LTM_BLOCK_CACHE if k[0] == uid_str]
-    for k in keys_to_delete:
-        _LTM_BLOCK_CACHE.pop(k, None)
+    with _LTM_CACHE_LOCK:
+        if user_id is None:
+            _LTM_BLOCK_CACHE.clear()
+            return
+        uid_str = str(user_id)
+        keys_to_delete = [k for k in _LTM_BLOCK_CACHE if k[0] == uid_str]
+        for k in keys_to_delete:
+            _LTM_BLOCK_CACHE.pop(k, None)
 
 
 # =====================================================================
@@ -71,6 +77,7 @@ class PersistentLongTermStore(InMemoryStore):
     def __init__(self, db_path: str = DEFAULT_MEMORY_DB_PATH) -> None:
         super().__init__()
         self.db_path = db_path
+        self._lock = threading.RLock()
         self._conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=30.0)
         self._conn.execute("PRAGMA journal_mode=WAL;")
         self._conn.execute("PRAGMA synchronous=NORMAL;")
@@ -78,29 +85,31 @@ class PersistentLongTermStore(InMemoryStore):
         self._load_from_disk()
 
     def _init_table(self) -> None:
-        with self._conn:
-            self._conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS long_term_memory_store (
-                    namespace TEXT NOT NULL,
-                    key TEXT NOT NULL,
-                    value_json TEXT NOT NULL,
-                    updated_at TEXT NOT NULL,
-                    PRIMARY KEY (namespace, key)
+        with self._lock:
+            with self._conn:
+                self._conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS long_term_memory_store (
+                        namespace TEXT NOT NULL,
+                        key TEXT NOT NULL,
+                        value_json TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        PRIMARY KEY (namespace, key)
+                    )
+                    """
                 )
-                """
-            )
 
     def _load_from_disk(self) -> None:
-        cursor = self._conn.cursor()
-        cursor.execute("SELECT namespace, key, value_json FROM long_term_memory_store")
-        for ns_str, key, val_json in cursor.fetchall():
-            try:
-                ns_tuple = tuple(json.loads(ns_str))
-                val_dict = json.loads(val_json)
-                super().put(ns_tuple, key, val_dict)
-            except Exception:
-                continue
+        with self._lock:
+            cursor = self._conn.cursor()
+            cursor.execute("SELECT namespace, key, value_json FROM long_term_memory_store")
+            for ns_str, key, val_json in cursor.fetchall():
+                try:
+                    ns_tuple = tuple(json.loads(ns_str))
+                    val_dict = json.loads(val_json)
+                    super().put(ns_tuple, key, val_dict)
+                except Exception:
+                    continue
 
     def put(
         self,
@@ -111,30 +120,32 @@ class PersistentLongTermStore(InMemoryStore):
         *,
         ttl: Optional[float] = None,
     ) -> None:
-        super().put(namespace, key, value, index=index, ttl=ttl)
         ns_str = json.dumps(list(namespace))
         val_json = json.dumps(value, ensure_ascii=False, default=str)
         now_str = datetime.now(timezone.utc).isoformat()
-        with self._conn:
-            self._conn.execute(
-                """
-                INSERT INTO long_term_memory_store (namespace, key, value_json, updated_at)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(namespace, key) DO UPDATE SET
-                    value_json = excluded.value_json,
-                    updated_at = excluded.updated_at
-                """,
-                (ns_str, key, val_json, now_str),
-            )
+        with self._lock:
+            super().put(namespace, key, value, index=index, ttl=ttl)
+            with self._conn:
+                self._conn.execute(
+                    """
+                    INSERT INTO long_term_memory_store (namespace, key, value_json, updated_at)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(namespace, key) DO UPDATE SET
+                        value_json = excluded.value_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    (ns_str, key, val_json, now_str),
+                )
 
     def delete(self, namespace: Tuple[str, ...], key: str) -> None:
-        super().delete(namespace, key)
         ns_str = json.dumps(list(namespace))
-        with self._conn:
-            self._conn.execute(
-                "DELETE FROM long_term_memory_store WHERE namespace = ? AND key = ?",
-                (ns_str, key),
-            )
+        with self._lock:
+            super().delete(namespace, key)
+            with self._conn:
+                self._conn.execute(
+                    "DELETE FROM long_term_memory_store WHERE namespace = ? AND key = ?",
+                    (ns_str, key),
+                )
 
 
 # Singleton store instance used by LangGraph and memory helpers
@@ -402,42 +413,41 @@ def _fetch_domain_profile_and_saved_summary(user_id: str) -> Dict[str, Any]:
     except ValueError:
         return result
 
+    db = None
+    should_close = False
     try:
-        from app.core.database import SessionLocal
+        from app.core.database import acquire_db_session, release_db_session
+        from app.core.text_utils import extract_skill_names
         from app.models.profile import CandidateProfile
         from app.models.saved_job import SavedJob
         from app.models.job import Job
 
-        db = SessionLocal()
-        try:
-            profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == user_uuid).first()
-            if profile:
-                if profile.target_roles:
-                    result["profile_roles"] = list(profile.target_roles)[:5]
-                if profile.skills:
-                    skill_names = [
-                        s.get("name") if isinstance(s, dict) else str(s)
-                        for s in profile.skills
-                        if s
-                    ]
-                    result["profile_skills"] = skill_names[:10]
-                if profile.summary:
-                    result["profile_summary"] = str(profile.summary)[:180]
+        db, should_close = acquire_db_session()
+        profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == user_uuid).first()
+        if profile:
+            if profile.target_roles:
+                result["profile_roles"] = list(profile.target_roles)[:5]
+            if profile.skills:
+                result["profile_skills"] = extract_skill_names(profile.skills)[:10]
+            if profile.summary:
+                result["profile_summary"] = str(profile.summary)[:180]
 
-            saved_rows = (
-                db.query(SavedJob, Job)
-                .join(Job, SavedJob.job_id == Job.id)
-                .filter(SavedJob.user_id == user_uuid)
-                .order_by(SavedJob.created_at.desc())
-                .limit(5)
-                .all()
-            )
-            if saved_rows:
-                result["saved_jobs"] = [f"{job.title} ({job.company}) [job_id: {job.id}]" for _, job in saved_rows]
-        finally:
-            db.close()
+        saved_rows = (
+            db.query(SavedJob, Job)
+            .join(Job, SavedJob.job_id == Job.id)
+            .filter(SavedJob.user_id == user_uuid)
+            .order_by(SavedJob.created_at.desc())
+            .limit(5)
+            .all()
+        )
+        if saved_rows:
+            result["saved_jobs"] = [f"{job.title} ({job.company}) [job_id: {job.id}]" for _, job in saved_rows]
     except Exception:
-        pass
+        logger.warning("Failed to fetch domain profile/saved jobs summary for user_id=%s", user_id, exc_info=True)
+    finally:
+        if db is not None:
+            from app.core.database import release_db_session
+            release_db_session(db, should_close)
     return result
 
 
@@ -457,7 +467,8 @@ def build_long_term_memory_block(
     active_store = store or long_term_store
     cache_key = (str(user_id), id(active_store))
     now = time.monotonic()
-    cached = _LTM_BLOCK_CACHE.get(cache_key)
+    with _LTM_CACHE_LOCK:
+        cached = _LTM_BLOCK_CACHE.get(cache_key)
     if cached and now < cached[0]:
         return cached[1]
 
@@ -511,7 +522,8 @@ def build_long_term_memory_block(
             lines.append(f"- Lịch sử tương tác gần đây: {'; '.join(ep_strs)}")
 
     block = "\n".join(lines)
-    _LTM_BLOCK_CACHE[cache_key] = (now + LTM_CACHE_TTL_SECONDS, block)
+    with _LTM_CACHE_LOCK:
+        _LTM_BLOCK_CACHE[cache_key] = (now + LTM_CACHE_TTL_SECONDS, block)
     return block
 
 

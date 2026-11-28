@@ -1,8 +1,10 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from app.core.config import settings
 from app.core.database import engine, Base
+from app.core.exceptions import AppError
 # Import all models to ensure Base.metadata registers all tables
 import app.models  # noqa: F401
 from app.api.v1.router import api_router
@@ -34,6 +36,15 @@ app.add_middleware(
 
 # Register API v1 router
 app.include_router(api_router, prefix=settings.API_V1_STR)
+
+
+@app.exception_handler(AppError)
+def handle_app_error(_request: Request, exc: AppError) -> JSONResponse:
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.message},
+        headers=exc.headers,
+    )
 
 
 @app.get("/", tags=["Health"])

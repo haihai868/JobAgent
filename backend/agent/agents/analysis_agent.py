@@ -13,12 +13,13 @@ from langgraph.types import Command
 
 from agent.tools.db_tools import get_job_by_id, get_user_profile_by_id
 from agent.tools.analysis_tools import (
-    _get_db,
     analyze_candidate_job_match,
     analyze_job_skill_gap,
     compare_jobs_for_candidate,
     generate_cv_draft_tool,
 )
+from app.core.database import acquire_db_session, release_db_session
+from app.core.text_utils import extract_text_content as _extract_text_content
 from app.integrations.llm import model, is_llm_configured
 from app.services.smart_job_resolver import SmartJobResolver
 from agent.state import AgentState
@@ -65,24 +66,13 @@ ARTIFACT_TOOL_TO_STATE_KEY: dict[str, str] = {
     "generate_cv_draft_tool": "cv_draft",
 }
 
-
-def _extract_text_content(content: Any) -> str:
-    """Safely extract plain text from an AIMessage content field."""
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts = []
-        for item in content:
-            if isinstance(item, str):
-                parts.append(item)
-            elif isinstance(item, dict) and "text" in item:
-                parts.append(str(item["text"]))
-            elif hasattr(item, "text"):
-                parts.append(str(item.text))
-            else:
-                parts.append(str(item))
-        return "\n".join(parts)
-    return str(content or "")
+USER_SCOPED_ANALYSIS_TOOLS: set[str] = {
+    "analyze_candidate_job_match",
+    "analyze_job_skill_gap",
+    "compare_jobs_for_candidate",
+    "generate_cv_draft_tool",
+    "get_user_profile_by_id",
+}
 
 
 def _format_profile_summary(profile: dict[str, Any]) -> str:
@@ -334,8 +324,22 @@ class FastPassthroughAnalysisAgent:
             tool_args = dict(tc.get("args") or {})
             tc_id = tc.get("id") or f"call_{uuid.uuid4().hex[:8]}"
 
-            if resolved_uid and tool_name != "get_job_by_id" and not tool_args.get("user_id"):
-                tool_args["user_id"] = str(resolved_uid)
+            if tool_name in USER_SCOPED_ANALYSIS_TOOLS:
+                if not resolved_uid or not str(resolved_uid).strip():
+                    err_payload = {
+                        "error": "Vui lòng đăng nhập để phân tích hồ sơ hoặc mức độ phù hợp công việc cá nhân."
+                    }
+                    out_messages.append(
+                        ToolMessage(
+                            content=json.dumps(err_payload, ensure_ascii=False),
+                            name=tool_name,
+                            tool_call_id=tc_id,
+                        )
+                    )
+                    errors.append(err_payload["error"])
+                    continue
+                # Always overwrite user_id from authoritative state (blocks prompt-injected user_id)
+                tool_args["user_id"] = str(resolved_uid).strip()
 
             tool_fn = TOOL_MAP.get(tool_name)
             if tool_fn is None:
@@ -431,7 +435,7 @@ def analysis_node(state: AgentState, config: RunnableConfig) -> Command:
         elif parsed_cmd and parsed_cmd[0] in SmartJobResolver.SUPPORTED_COMMANDS:
             cmd_name, cmd_args = parsed_cmd
             uid_uuid = _parse_optional_uuid(user_id)
-            db = _get_db()
+            db, should_close = acquire_db_session()
             try:
                 resolution = SmartJobResolver.resolve_jobs_for_command(
                     db=db,
@@ -441,7 +445,7 @@ def analysis_node(state: AgentState, config: RunnableConfig) -> Command:
                     current_search_ctx=state.get("search_ctx"),
                 )
             finally:
-                db.close()
+                release_db_session(db, should_close)
 
             if resolution.updated_search_ctx is not None:
                 updated_search_ctx = resolution.updated_search_ctx
@@ -488,7 +492,11 @@ def analysis_node(state: AgentState, config: RunnableConfig) -> Command:
             user_id=str(user_id) if user_id else None,
         )
 
-        result = analysis_agent.invoke({"messages": invocation_messages}, config)
+        result = analysis_agent.invoke(
+            {"messages": invocation_messages},
+            config,
+            user_id=str(user_id).strip() if user_id else None,
+        )
         result_messages = result.get("messages", [])
         artifacts = extract_analysis_artifacts(result_messages)
         last = result_messages[-1] if result_messages else AIMessage(content="Analysis complete.")

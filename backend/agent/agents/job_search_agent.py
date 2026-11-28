@@ -1,14 +1,17 @@
 import json
 from typing import Any, Optional
 from langchain.agents import create_agent
+from langchain.agents.middleware import wrap_tool_call
 from langchain_core.messages import AIMessage, SystemMessage, ToolMessage, HumanMessage
 from langgraph.types import Command
 
 from agent.state import AgentState, SearchContext
+from agent.security_context import agent_user_scope, get_active_agent_user_id, is_in_agent_execution
 from agent.tools.search_job import search_jobs_in_db, search_jobs_on_web
 from agent.tools.db_tools import get_job_by_id
 from agent.memory import build_memory_context_messages, record_episodic_event, DEFAULT_WINDOW_SIZE
 from langchain_core.runnables import RunnableConfig
+from app.core.text_utils import extract_text_content as _extract_text_content
 from app.integrations.llm import model
 
 
@@ -46,38 +49,64 @@ Formatting:
 """
 
 
+def _parse_tool_result_dict(content: Any) -> Optional[dict]:
+    if isinstance(content, dict):
+        return content
+    if isinstance(content, str):
+        try:
+            loaded = json.loads(content)
+            return loaded if isinstance(loaded, dict) else None
+        except Exception:
+            return None
+    return None
+
+
 def extract_search_ctx(messages: list[Any]) -> Optional[SearchContext]:
-    """Extract SearchContext from the most recent tool call and tool response."""
-    last_tool_call_args: Optional[dict] = None
-    last_tool_result: Optional[dict] = None
+    """Extract SearchContext matching tool_call_id and tool name strictly for search tools."""
+    search_tool_names = {"search_jobs_in_db", "search_jobs_on_web"}
+    results_by_call_id: dict[str, dict] = {}
+    fallback_search_result: Optional[dict] = None
+
+    for m in messages:
+        if isinstance(m, ToolMessage):
+            parsed = _parse_tool_result_dict(m.content)
+            if parsed is not None:
+                tc_id = getattr(m, "tool_call_id", None)
+                if tc_id:
+                    results_by_call_id[str(tc_id)] = parsed
+                if getattr(m, "name", None) in search_tool_names:
+                    fallback_search_result = parsed
+
+    matched_args: Optional[dict] = None
+    matched_result: Optional[dict] = None
 
     for m in reversed(messages):
-        if isinstance(m, ToolMessage) and last_tool_result is None:
-            try:
-                if isinstance(m.content, str):
-                    last_tool_result = json.loads(m.content)
-                elif isinstance(m.content, dict):
-                    last_tool_result = m.content
-            except Exception:
-                pass
-        elif isinstance(m, AIMessage) and getattr(m, "tool_calls", None) and last_tool_call_args is None:
-            for tc in m.tool_calls:
-                if tc.get("name") in {"search_jobs_in_db", "search_jobs_on_web"}:
-                    last_tool_call_args = tc.get("args", {})
+        if isinstance(m, AIMessage) and getattr(m, "tool_calls", None):
+            for tc in reversed(m.tool_calls):
+                if tc.get("name") in search_tool_names:
+                    matched_args = dict(tc.get("args") or {})
+                    tc_id = tc.get("id")
+                    if tc_id and str(tc_id) in results_by_call_id:
+                        matched_result = results_by_call_id[str(tc_id)]
+                    else:
+                        matched_result = fallback_search_result
                     break
+        if matched_args is not None:
+            break
 
-    if last_tool_call_args is not None:
+    if matched_args is not None:
         result_job_ids: list[str] = []
         items: list[dict] = []
-        if isinstance(last_tool_result, dict):
-            raw_items = last_tool_result.get("items", [])
+        if isinstance(matched_result, dict):
+            raw_items = matched_result.get("items", [])
             if isinstance(raw_items, list):
                 items = raw_items
                 result_job_ids = [str(item.get("id")) for item in items if isinstance(item, dict) and "id" in item]
 
-        is_profile = bool(last_tool_call_args.get("use_candidate_profile", False))
+        is_profile = bool(matched_args.get("use_candidate_profile", False))
+        clean_criteria = {k: v for k, v in matched_args.items() if k != "user_id"}
         return SearchContext(
-            criteria=last_tool_call_args,
+            criteria=clean_criteria,
             result_job_ids=result_job_ids,
             source="cv" if is_profile else "user",
             items=items,
@@ -86,28 +115,57 @@ def extract_search_ctx(messages: list[Any]) -> Optional[SearchContext]:
     return None
 
 
-def _extract_text_content(content: Any) -> str:
-    """Safely extract plain text from an AIMessage content field."""
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts = []
-        for item in content:
-            if isinstance(item, str):
-                parts.append(item)
-            elif isinstance(item, dict) and "text" in item:
-                parts.append(str(item["text"]))
-            elif hasattr(item, "text"):
-                parts.append(str(item.text))
-            else:
-                parts.append(str(item))
-        return "\n".join(parts)
-    return str(content or "")
+@wrap_tool_call
+def enforce_job_search_user_scope(request, handler):
+    """Force authoritative state user_id on job search tools and block Guest profile lookups."""
+    if not is_in_agent_execution():
+        return handler(request)
+
+    tc = request.tool_call
+    tool_name = tc.get("name", "")
+    if tool_name in {"search_jobs_in_db", "search_jobs_on_web"}:
+        args = dict(tc.get("args") or {})
+        state_uid = get_active_agent_user_id()
+        if not state_uid:
+            if args.get("use_candidate_profile"):
+                return ToolMessage(
+                    content=json.dumps(
+                        {"error": "Vui lòng đăng nhập để tìm kiếm việc làm dựa trên hồ sơ cá nhân."},
+                        ensure_ascii=False,
+                    ),
+                    tool_call_id=tc["id"],
+                    name=tool_name,
+                )
+            args.pop("user_id", None)
+        else:
+            args["user_id"] = state_uid
+        request = request.override(tool_call={**tc, "args": args})
+
+    return handler(request)
 
 
-job_search_agent = create_agent(
-    model,
-    tools=[search_jobs_in_db, search_jobs_on_web, get_job_by_id],
+class _UnconfiguredJobSearchAgent:
+    """Safe mock fallback when LLM_PROVIDER=mock (model is None) at import time."""
+
+    def invoke(self, inputs: dict[str, Any], config: Optional[RunnableConfig] = None) -> dict[str, Any]:
+        return {
+            "messages": [
+                AIMessage(
+                    content="Chức năng tìm kiếm nâng cao bằng AI cần cấu hình LLM. Bạn có thể dùng `/search` hoặc `/websearch`.",
+                    name="job_search",
+                )
+            ]
+        }
+
+
+job_search_agent = (
+    create_agent(
+        model,
+        tools=[search_jobs_in_db, search_jobs_on_web, get_job_by_id],
+        middleware=[enforce_job_search_user_scope],
+    )
+    if model is not None
+    else _UnconfiguredJobSearchAgent()
 )
 
 
@@ -134,7 +192,8 @@ def job_search_node(state: AgentState, config: RunnableConfig) -> Command:
             user_id=str(user_id) if user_id else None,
         )
 
-        result = job_search_agent.invoke({"messages": invocation_messages}, config)
+        with agent_user_scope(str(user_id) if user_id else None):
+            result = job_search_agent.invoke({"messages": invocation_messages}, config)
         result_messages = result.get("messages", [])
         last = result_messages[-1] if result_messages else AIMessage(content="No response from agent.")
 

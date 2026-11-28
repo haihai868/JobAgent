@@ -4,9 +4,9 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Union
 from sqlalchemy import func, String
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import or_, and_
-from fastapi import HTTPException, status
+from app.core.exceptions import NotFoundError
 from app.core.config import settings
 from app.models.job import Job
 from app.models.saved_job import SavedJob
@@ -14,6 +14,7 @@ from app.models.profile import CandidateProfile
 from app.services.taxonomy_service import TaxonomyService, clean_lookup_key
 from app.integrations.search.tavily_job_provider import TavilyJobProvider
 from app.services.web_job_parser_service import WebJobExtractionService
+from agent.memory import invalidate_long_term_memory_cache
 from app.schemas.job import (
     JobSearchRequest,
     JobSearchResponse,
@@ -67,7 +68,6 @@ class JobService:
         """Seed initial sample jobs if the jobs table is empty and ensure taxonomy metadata."""
         TaxonomyService.ensure_initialized(db)
         if db.query(Job).count() > 0:
-            cls._backfill_jobs_taxonomy_if_needed(db)
             return
 
         raw_samples = [
@@ -154,14 +154,18 @@ class JobService:
 
         persisted: List[Job] = []
         seen_ext_ids = set()
+        seen_urls = set()
         now = datetime.now(timezone.utc)
 
         for item in parsed_jobs:
             ext_id = str(item.get("external_id") or "").strip()
             url = str(item.get("url") or "").strip()
-            if not ext_id or ext_id in seen_ext_ids:
+            url_key = url.lower() if url else ""
+            if not ext_id or ext_id in seen_ext_ids or (url_key and url_key in seen_urls):
                 continue
             seen_ext_ids.add(ext_id)
+            if url_key:
+                seen_urls.add(url_key)
 
             existing = (
                 db.query(Job)
@@ -415,7 +419,9 @@ class JobService:
             query = query.filter(Job.location.ilike(loc_term))
 
         if request.experience_level:
-            query = query.filter(Job.experience_requirements.ilike(f"%{request.experience_level.strip()}%"))
+            query = query.filter(
+                func.cast(Job.experience_requirements, String).ilike(f"%{request.experience_level.strip()}%")
+            )
 
         if request.employment_type:
             query = query.filter(Job.employment_type.ilike(f"%{request.employment_type.strip()}%"))
@@ -462,10 +468,7 @@ class JobService:
         """Retrieve details of a job."""
         job = db.query(Job).filter(Job.id == job_id).first()
         if not job:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Job not found."
-            )
+            raise NotFoundError("Job not found.")
         return job
     
     @staticmethod
@@ -473,10 +476,7 @@ class JobService:
         """Retrieve details of a job and whether it is saved by the user."""
         job = db.query(Job).filter(Job.id == job_id).first()
         if not job:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Job not found."
-            )
+            raise NotFoundError("Job not found.")
 
         is_saved = db.query(SavedJob).filter(
             SavedJob.user_id == user_id,
@@ -537,10 +537,7 @@ class JobService:
         """Save a job to user's saved jobs list."""
         job = db.query(Job).filter(Job.id == job_id).first()
         if not job:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Job to save was not found."
-            )
+            raise NotFoundError("Job to save was not found.")
 
         # Check if already saved
         existing = db.query(SavedJob).filter(
@@ -560,6 +557,7 @@ class JobService:
         db.add(saved)
         db.commit()
         db.refresh(saved)
+        invalidate_long_term_memory_cache(str(user_id))
 
         try:
             from app.services.notification_service import NotificationService
@@ -591,13 +589,11 @@ class JobService:
         ).first()
 
         if not saved:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Job is not in your saved list."
-            )
+            raise NotFoundError("Job is not in your saved list.")
 
         db.delete(saved)
         db.commit()
+        invalidate_long_term_memory_cache(str(user_id))
         return {"message": "Job removed from saved list successfully."}
 
     @staticmethod
@@ -613,7 +609,13 @@ class JobService:
         total_pages = math.ceil(total_items / page_size) if total_items > 0 else 1
 
         offset = (page - 1) * page_size
-        saved_records = query.order_by(SavedJob.created_at.desc()).offset(offset).limit(page_size).all()
+        saved_records = (
+            query.options(joinedload(SavedJob.job))
+            .order_by(SavedJob.created_at.desc())
+            .offset(offset)
+            .limit(page_size)
+            .all()
+        )
 
         items = []
         for record in saved_records:

@@ -14,11 +14,22 @@ class DocxParser(DocumentParser):
         """
         try:
             doc = Document(file_path)
-            text = ""
-            for para in doc.paragraphs:
-                if para.text:
-                    text += para.text + "\n"
-            return text.strip()
-        except Exception as e:
+            lines = [para.text.strip() for para in doc.paragraphs if para.text and para.text.strip()]
+            for table in doc.tables:
+                for row in table.rows:
+                    row_cells: list[str] = []
+                    seen_tc = set()
+                    for cell in row.cells:
+                        tc_id = id(cell._tc)
+                        if tc_id in seen_tc:
+                            continue
+                        seen_tc.add(tc_id)
+                        cell_text = " ".join((cell.text or "").split())
+                        if cell_text:
+                            row_cells.append(cell_text)
+                    if row_cells:
+                        lines.append(" | ".join(row_cells))
+            return "\n".join(lines).strip()
+        except Exception:
             # Handle corrupted or invalid DOCX gracefully
             return ""

@@ -1082,7 +1082,7 @@ def test_write_db_agent_hitl_resume_formats_clean_vietnamese():
     mock_tool.invoke.return_value = {"id": "s1", "job_title": "Backend Engineer", "company": "MoMo"}
 
     with patch.dict("agent.agents.write_db_agent.TOOL_MAP", {"save_job": mock_tool}):
-        cmd_ok = _execute_pending_decision({"hops": 1, "is_multi_intent": False}, pending, confirmed=True)
+        cmd_ok = _execute_pending_decision({"user_id": "u1", "hops": 1, "is_multi_intent": False}, pending, confirmed=True)
     ok_text = cmd_ok.update["messages"][-1].content
     assert "```json" not in ok_text
     assert "Backend Engineer" in ok_text

@@ -29,7 +29,6 @@ def upload_cv(
     cv = CVService.upload_and_process_cv(
         db=db,
         user_id=current_user.id,
-        # user_id=uuid.UUID("550e8400-e29b-41d4-a716-446655440000"),
         file=file,
         update_profile=update_profile
     )

@@ -3,9 +3,10 @@ from typing import Literal, Optional, List
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field, field_validator
 
-from app.core.database import SessionLocal
+from app.core.database import acquire_db_session, release_db_session
 from app.schemas.job import JobSearchRequest
 from app.services.job_service import JobService
+from agent.security_context import get_active_agent_user_id, is_in_agent_execution
 
 
 class JobSearchToolInput(BaseModel):
@@ -48,7 +49,16 @@ def _execute_job_search_tool(
     page_size: int = 5,
     user_id: Optional[str] = None,
 ) -> dict:
-    db = SessionLocal()
+    if is_in_agent_execution():
+        state_uid = get_active_agent_user_id()
+        if not state_uid:
+            if use_candidate_profile:
+                return {"error": "Vui lòng đăng nhập để tìm kiếm việc làm dựa trên hồ sơ cá nhân."}
+            user_id = None
+        else:
+            user_id = state_uid
+
+    db, should_close = acquire_db_session()
     try:
         req_user_id: uuid.UUID
         if user_id:
@@ -82,7 +92,7 @@ def _execute_job_search_tool(
         )
         return response.model_dump(mode="json")
     finally:
-        db.close()
+        release_db_session(db, should_close)
 
 
 @tool(

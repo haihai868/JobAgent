@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List
 from sqlalchemy.orm import Session
-from fastapi import HTTPException, status
+from app.core.exceptions import NotFoundError
 
 from app.models.notification import Notification
 from app.schemas.notification import (
@@ -95,8 +95,6 @@ class NotificationService:
         unread_only: bool = False,
     ) -> NotificationListResponse:
         """Retrieve paginated notifications for the current user."""
-        cls.seed_default_notifications_if_empty(db, user_id)
-
         query = db.query(Notification).filter(Notification.user_id == user_id)
         if unread_only:
             query = query.filter(Notification.is_read.is_(False))
@@ -130,7 +128,6 @@ class NotificationService:
     @classmethod
     def get_unread_count(cls, db: Session, user_id: uuid.UUID) -> int:
         """Count unread notifications for notification bell badge."""
-        cls.seed_default_notifications_if_empty(db, user_id)
         return (
             db.query(Notification)
             .filter(Notification.user_id == user_id, Notification.is_read.is_(False))
@@ -151,10 +148,7 @@ class NotificationService:
             .first()
         )
         if not notif:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Thông báo không tồn tại hoặc bạn không có quyền truy cập.",
-            )
+            raise NotFoundError("Thông báo không tồn tại hoặc bạn không có quyền truy cập.")
 
         if not notif.is_read:
             notif.is_read = True
@@ -194,10 +188,7 @@ class NotificationService:
             .first()
         )
         if not notif:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Thông báo không tồn tại.",
-            )
+            raise NotFoundError("Thông báo không tồn tại.")
 
         db.delete(notif)
         db.commit()

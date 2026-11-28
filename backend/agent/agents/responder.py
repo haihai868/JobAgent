@@ -1,15 +1,7 @@
-from langgraph.prebuilt import create_react_agent
 from langchain_core.messages import AIMessage, SystemMessage, HumanMessage, BaseMessage
-from langgraph.types import Command
 
 from app.integrations.llm import model
 from agent.state import AgentState
-from agent.memory import (
-    filter_dialogue_messages,
-    partition_messages_for_window,
-    summarize_conversation_turns,
-    DEFAULT_WINDOW_SIZE,
-)
 
 import logging
 logger = logging.getLogger(__name__)
@@ -38,9 +30,9 @@ Respond in the language of the user."""
 STATIC_FALLBACK = "Sorry, the system is experiencing technical difficulties. Please try again in a moment."
 
 # Agents whose output is already formatted and can bypass the responder LLM
-PASSTHROUGH = {"job_search", "write_db_agent", "write_agent", "saved_jobs", "profile", "analysis"}
+PASSTHROUGH = {"job_search", "write_db_agent", "analysis"}
 
-responder_llm = model.with_config(tags=["final_answer"])
+responder_llm = model.with_config(tags=["final_answer"]) if model and hasattr(model, "with_config") else None
 
 
 def current_turn(messages: list[BaseMessage]) -> list[BaseMessage]:
@@ -49,9 +41,9 @@ def current_turn(messages: list[BaseMessage]) -> list[BaseMessage]:
     return messages[last_human:]
 
 
-def agent_outputs(turn: list[AIMessage]) -> list[AIMessage]:
+def agent_outputs(turn: list[BaseMessage]) -> list[AIMessage]:
     # AIMessages pushed by worker nodes, excluding prior responder turns
-    return [m for m in turn[1:] if m.type == "ai" and m.name and m.name != "responder"]
+    return [m for m in turn[1:] if isinstance(m, AIMessage) and m.type == "ai" and m.name and m.name != "responder"]
 
 
 def responder(state: AgentState) -> dict:
@@ -69,25 +61,33 @@ def responder(state: AgentState) -> dict:
         logger.error("agent_error thread_user=%s error=%s", state.get("user_id"), error)
 
     # If only 1 worker agent responded and is in passthrough list, skip redundant LLM call
+    # Always append responder AIMessage so Short-Term Memory / GET /memory preserves every answer
     if not error and len(outputs) == 1 and outputs[0].name in PASSTHROUGH:
-        return {"final_answer": str(outputs[0].content)}
+        text = str(outputs[0].content)
+        return {
+            "messages": [AIMessage(content=text, name="responder")],
+            "final_answer": text,
+        }
 
     session_summary = state.get("session_summary")
 
     if len(outputs) == 0:
         if not error and user_msg.content:
-            try:
-                sys_prompt = RESPONDER_PROMPT
-                if session_summary and session_summary.strip():
-                    sys_prompt += f"\n\n[TÓM TẮT NGỮ CẢNH HỘI THOẠI TRƯỚC ĐÓ]:\n{session_summary.strip()}"
-                reply = responder_llm.invoke([
-                    SystemMessage(sys_prompt),
-                    HumanMessage(content=user_msg.content),
-                ])
-                text = reply.content if isinstance(reply.content, str) else str(reply.content)
-            except Exception:
-                logger.exception("responder_llm_failed")
+            if not responder_llm:
                 text = STATIC_FALLBACK
+            else:
+                try:
+                    sys_prompt = RESPONDER_PROMPT
+                    if session_summary and session_summary.strip():
+                        sys_prompt += f"\n\n[TÓM TẮT NGỮ CẢNH HỘI THOẠI TRƯỚC ĐÓ]:\n{session_summary.strip()}"
+                    reply = responder_llm.invoke([
+                        SystemMessage(sys_prompt),
+                        HumanMessage(content=user_msg.content),
+                    ])
+                    text = reply.content if isinstance(reply.content, str) else str(reply.content)
+                except Exception:
+                    logger.exception("responder_llm_failed")
+                    text = STATIC_FALLBACK
             return {
                 "messages": [AIMessage(content=text, name="responder")],
                 "final_answer": text,
@@ -95,7 +95,7 @@ def responder(state: AgentState) -> dict:
             }
         else:
             logger.error("agent_error thread_user=%s error=%s", state.get("user_id"), error)
-            fallback_msg = f"I am sorry, I did not understand your request or there is an error: {str(error)}"
+            fallback_msg = "Xin lỗi, hệ thống không thể hoàn tất yêu cầu vừa rồi. Vui lòng thử lại hoặc diễn đạt cụ thể hơn."
             return {
                 "messages": [AIMessage(content=fallback_msg, name="responder")],
                 "final_answer": fallback_msg,
@@ -107,15 +107,18 @@ def responder(state: AgentState) -> dict:
     if session_summary and session_summary.strip():
         system += f"\n\n[TÓM TẮT NGỮ CẢNH HỘI THOẠI TRƯỚC ĐÓ]:\n{session_summary.strip()}"
 
-    try:
-        reply = responder_llm.invoke([
-            SystemMessage(system),
-            HumanMessage(f"User request:\n{user_msg.content}\n\nRESULT:\n{facts}"),
-        ])
-        text = reply.content if isinstance(reply.content, str) else str(reply.content)
-    except Exception:
-        logger.exception("responder_llm_failed")
-        text = STATIC_FALLBACK
+    if not responder_llm:
+        text = "\n\n".join(str(m.content) for m in outputs) if not error else STATIC_FALLBACK
+    else:
+        try:
+            reply = responder_llm.invoke([
+                SystemMessage(system),
+                HumanMessage(f"User request:\n{user_msg.content}\n\nRESULT:\n{facts}"),
+            ])
+            text = reply.content if isinstance(reply.content, str) else str(reply.content)
+        except Exception:
+            logger.exception("responder_llm_failed")
+            text = STATIC_FALLBACK
 
     return {
         "messages": [AIMessage(content=text, name="responder")],

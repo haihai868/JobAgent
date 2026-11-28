@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 
 from pydantic import BaseModel, Field
-from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
 from app.integrations.llm import is_llm_configured, model as default_llm_model
@@ -259,8 +258,8 @@ class TaxonomyService:
     @classmethod
     def ensure_initialized(cls, db: Optional[Session] = None, force_reload: bool = False) -> None:
         """
-        Ensure DB schema (`taxonomy_*` tables and new `jobs` columns) exists, seed initial
-        Lightcast Open Skills & Modern IT Roles if empty, and populate O(1) RAM Hash Maps.
+        Seed initial Lightcast Open Skills & Modern IT Roles if taxonomy tables are empty,
+        and populate O(1) RAM Hash Maps. Schema creation/alteration is managed via Alembic.
         Executes 0 SQL queries once initialized for the active database bind.
         """
         if db is None:
@@ -277,28 +276,7 @@ class TaxonomyService:
             if not force_reload and cls._cache_loaded and bind_key in cls._initialized_binds:
                 return
 
-            # 1. Ensure tables exist
-            for model_cls in (TaxonomySkill, TaxonomyAlias, TaxonomyRole):
-                model_cls.__table__.create(bind=bind, checkfirst=True)
-
-            # 2. Safe auto-migration for existing `jobs` table missing new columns
-            inspector = inspect(bind)
-            if inspector.has_table("jobs"):
-                existing_cols = {col["name"] for col in inspector.get_columns("jobs")}
-                altered = False
-                if "role_id" not in existing_cols:
-                    db.execute(text("ALTER TABLE jobs ADD COLUMN role_id VARCHAR(100)"))
-                    altered = True
-                if "canonical_skills" not in existing_cols:
-                    if bind.dialect.name == "postgresql":
-                        db.execute(text("ALTER TABLE jobs ADD COLUMN canonical_skills JSONB DEFAULT '[]'::jsonb NOT NULL"))
-                    else:
-                        db.execute(text("ALTER TABLE jobs ADD COLUMN canonical_skills JSON DEFAULT '[]' NOT NULL"))
-                    altered = True
-                if altered:
-                    db.commit()
-
-            # 3. Seed database if taxonomy tables are empty
+            # Seed database if taxonomy tables are empty (schema managed by Alembic migrations)
             skills_data, roles_data = cls._load_seed_files()
             if db.query(TaxonomySkill.id).first() is None:
                 seen_aliases: Set[str] = set()
@@ -478,6 +456,7 @@ class TaxonomyService:
             final_classifications.append(c)
 
         learned_dtos: List[TaxonomySkillDTO] = []
+        pending_ram_registrations: List[tuple[TaxonomySkillDTO, str]] = []
         with cls._lock:
             for item in final_classifications:
                 canonical = slugify_canonical(item.canonical_name or item.raw_name)
@@ -547,11 +526,14 @@ class TaxonomyService:
                         source="AI_EXTRACTED",
                     )
 
-                cls._register_skill_dto_in_ram(dto, [item.raw_name])
+                pending_ram_registrations.append((dto, item.raw_name))
                 learned_dtos.append(dto)
 
             if db is not None:
                 db.commit()
+
+            for dto_item, raw_alias_name in pending_ram_registrations:
+                cls._register_skill_dto_in_ram(dto_item, [raw_alias_name])
 
         return learned_dtos
 

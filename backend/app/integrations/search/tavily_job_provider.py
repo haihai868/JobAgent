@@ -202,14 +202,17 @@ class TavilyJobProvider(BaseWebJobSearchProvider):
 
     def _call_tavily_api(self, query: str, max_results: int) -> List[Dict[str, Any]]:
         if self._tavily_client is not None:
-            resp = self._tavily_client.search(
-                query=query,
-                search_depth=self.search_depth,
-                max_results=max_results,
-                include_domains=self.include_domains,
-                include_raw_content=True,
-            )
-            return list((resp or {}).get("results", []))
+            try:
+                resp = self._tavily_client.search(
+                    query=query,
+                    search_depth=self.search_depth,
+                    max_results=max_results,
+                    include_domains=self.include_domains,
+                    include_raw_content=True,
+                )
+                return list((resp or {}).get("results", []))
+            except Exception:
+                return []
 
         # Try official tavily-python SDK if installed and no custom httpx client injected
         if self._http_client is None and self.api_key:
@@ -227,6 +230,8 @@ class TavilyJobProvider(BaseWebJobSearchProvider):
                 return list((resp or {}).get("results", []))
             except ImportError:
                 pass
+            except Exception:
+                return []
 
         payload = {
             "api_key": self.api_key,

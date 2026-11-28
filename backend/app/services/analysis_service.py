@@ -2,7 +2,7 @@ import uuid
 import re
 from typing import List, Dict, Any, Optional, Set
 from sqlalchemy.orm import Session
-from fastapi import HTTPException, status
+from app.core.exceptions import BadRequestError, NotFoundError
 from langchain_core.messages import SystemMessage, HumanMessage
 
 from app.models.job import Job
@@ -634,7 +634,7 @@ class AnalysisService:
         """
         job = db.query(Job).filter(Job.id == job_id).first()
         if not job:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Job with ID '{job_id}' not found.")
+            raise NotFoundError(f"Job with ID '{job_id}' not found.")
 
         TaxonomyService.ensure_initialized(db)
         profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == user_id).first()
@@ -820,7 +820,43 @@ class AnalysisService:
             if getattr(enriched, "advice", None):
                 advice = str(enriched.advice)
             if getattr(enriched, "evidence_mappings", None):
-                evidence_mappings = list(enriched.evidence_mappings)
+                known_sources: set[str] = set()
+                if profile:
+                    for p in (profile.projects or []):
+                        if isinstance(p, dict) and p.get("name"):
+                            known_sources.add(str(p["name"]).strip().lower())
+                    for exp in (profile.experiences or []):
+                        if isinstance(exp, dict):
+                            comp = str(exp.get("company") or "").strip().lower()
+                            role = str(exp.get("role") or exp.get("position") or "").strip().lower()
+                            if comp:
+                                known_sources.add(comp)
+                            if role:
+                                known_sources.add(role)
+                            if role and comp:
+                                known_sources.add(f"{role} @ {comp}")
+                known_skill_map = {
+                    _normalize_skill(s): s
+                    for s in (cls._get_raw_profile_skills(profile) + matched_skills)
+                    if s
+                }
+                verified_evidence: List[ProjectEvidenceItem] = []
+                for ev in enriched.evidence_mappings:
+                    src = str(getattr(ev, "source_name", "") or "").strip()
+                    src_lower = src.lower()
+                    if not known_sources or not any(k in src_lower or src_lower in k for k in known_sources):
+                        continue
+                    filtered_skills = [
+                        known_skill_map[_normalize_skill(sk)]
+                        for sk in (getattr(ev, "matched_skills", None) or [])
+                        if _normalize_skill(sk) in known_skill_map
+                    ]
+                    if not filtered_skills:
+                        continue
+                    ev.matched_skills = filtered_skills
+                    verified_evidence.append(ev)
+                if verified_evidence:
+                    evidence_mappings = verified_evidence
             if getattr(enriched, "interview_talking_points", None):
                 interview_talking_points = list(enriched.interview_talking_points)
             analysis_tier = "hybrid_llm"
@@ -1061,10 +1097,11 @@ class AnalysisService:
         AG-14: Multi-Job Comparative Evaluation with Career Trade-off Matrix.
         Compares 2 to 5 job postings side-by-side evaluating Immediate Fit vs Long-Term Growth.
         """
-        if len(job_ids) < 2:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Vui lòng cung cấp ít nhất 2 công việc để so sánh.")
-        if len(job_ids) > 5:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Hệ thống chỉ hỗ trợ so sánh tối đa 5 công việc cùng lúc.")
+        unique_job_ids = list(dict.fromkeys(job_ids))
+        if len(unique_job_ids) < 2:
+            raise BadRequestError("Vui lòng cung cấp ít nhất 2 công việc khác nhau để so sánh.")
+        if len(unique_job_ids) > 5:
+            raise BadRequestError("Hệ thống chỉ hỗ trợ so sánh tối đa 5 công việc cùng lúc.")
 
         TaxonomyService.ensure_initialized(db)
         profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == user_id).first()
@@ -1077,7 +1114,7 @@ class AnalysisService:
         items: List[JobComparisonItem] = []
         missing_req_counts: Dict[uuid.UUID, int] = {}
 
-        for jid in job_ids:
+        for jid in unique_job_ids:
             job = db.query(Job).filter(Job.id == jid).first()
             if not job:
                 continue
@@ -1120,7 +1157,7 @@ class AnalysisService:
             ))
 
         if not items:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy thông tin các công việc được chỉ định.")
+            raise NotFoundError("Không tìm thấy thông tin các công việc được chỉ định.")
 
         # Sort descending by deterministic match score
         items.sort(key=lambda x: x.score, reverse=True)
@@ -1291,79 +1328,85 @@ class AnalysisService:
                     f"vào các dự án phát triển sản phẩm công nghệ cao.\n"
                 )
 
-            # Skills
+            # Skills (Zero-fabrication: never inject unowned JD required skills or placeholder tech stacks)
             md_lines.append("## 🛠️ KỸ NĂNG CHUYÊN MÔN (TECHNICAL SKILLS)")
             merged_skills = list(skills)
             if job and job.required_skills:
-                for req_s in job.required_skills:
-                    if req_s not in merged_skills:
-                        merged_skills.append(req_s)
+                owned_norm = {_normalize_skill(s) for s in merged_skills}
+                missing_jd_skills = [
+                    req_s for req_s in job.required_skills if _normalize_skill(req_s) not in owned_norm
+                ]
+                if missing_jd_skills:
+                    highlights.append(
+                        f"Từ khóa JD bạn chưa có trong hồ sơ (không tự chèn vào CV để tránh sai lệch): {', '.join(missing_jd_skills[:6])}"
+                    )
 
-            if not merged_skills:
-                merged_skills = ["Python", "RESTful API", "Git", "SQL", "Docker", "Problem Solving"]
+            if merged_skills:
+                md_lines.append(f"- **Kỹ năng cốt lõi:** {', '.join(merged_skills[:8])}")
+                if len(merged_skills) > 8:
+                    md_lines.append(f"- **Công cụ & Kỹ thuật bổ trợ:** {', '.join(merged_skills[8:])}")
+            else:
+                md_lines.append("- *Chưa cập nhật danh sách kỹ năng trong hồ sơ ứng viên.*")
+            md_lines.append("")
 
-            md_lines.append(f"- **Kỹ năng cốt lõi:** {', '.join(merged_skills[:8])}")
-            if len(merged_skills) > 8:
-                md_lines.append(f"- **Công cụ & Kỹ thuật bổ trợ:** {', '.join(merged_skills[8:])}")
-            md_lines.append("- **Kỹ năng mềm:** Làm việc nhóm, tư duy giải quyết vấn đề, thích ứng công nghệ mới.\n")
-
-            # Experience
+            # Experience (Zero-fabrication: render only grounded profile experiences)
             md_lines.append("## 💼 KINH NGHIỆM LÀM VIỆC (PROFESSIONAL EXPERIENCE)")
             if experiences:
                 for exp in experiences:
-                    cname = exp.get("company", "Công ty Công nghệ")
-                    crole = exp.get("role", target_role)
-                    sdate = exp.get("start_date", "2023")
+                    cname = exp.get("company", "Doanh nghiệp")
+                    crole = exp.get("role") or exp.get("position") or target_role
+                    sdate = exp.get("start_date", "")
                     edate = exp.get("end_date", "Hiện tại")
-                    desc = exp.get("description", "Phát triển và bảo trì hệ thống phần mềm.")
-                    md_lines.append(f"### {crole} — **{cname}** *({sdate} – {edate})*")
-                    md_lines.append(f"- Tham gia thiết kế và hiện thực hóa các module dịch vụ trọng tâm theo mô hình microservices.")
-                    md_lines.append(f"- {desc}")
-                    md_lines.append(f"- Tối ưu hóa hiệu năng truy vấn cơ sở dữ liệu và nâng cao chất lượng code thông qua unit testing.\n")
+                    period = f" *({sdate} – {edate})*" if (sdate or edate) else ""
+                    desc = exp.get("description", "")
+                    md_lines.append(f"### {crole} — **{cname}**{period}")
+                    if desc:
+                        md_lines.append(f"- {desc}\n")
+                    else:
+                        md_lines.append("")
             else:
-                md_lines.append(f"### {target_role} — **Dự án thực tế & Thực tập** *(2023 – Hiện tại)*")
-                md_lines.append("- Trực tiếp tham gia thiết kế, phát triển và đóng gói ứng dụng theo quy chuẩn công nghiệp.")
-                md_lines.append("- Triển khai CI/CD tự động và container hóa dịch vụ với Docker nhằm rút ngắn thời gian release.")
-                md_lines.append("- Phối hợp chặt chẽ cùng các thành viên trong nhóm để hoàn thiện tính năng đúng tiến độ.\n")
+                md_lines.append("*(Chưa có dữ liệu kinh nghiệm làm việc trong hồ sơ — hãy bổ sung kinh nghiệm hoặc mô tả trực tiếp để AI định dạng giúp bạn.)*\n")
 
-            # Projects
+            # Projects (Zero-fabrication: render only grounded profile projects)
             md_lines.append("## 🚀 DỰ ÁN NỔI BẬT (KEY PROJECTS)")
             if projects:
                 for prj in projects:
-                    pname = prj.get("name", "Hệ thống Dịch vụ")
-                    ptech = prj.get("technologies", ["Python", "FastAPI", "Docker"])
+                    pname = prj.get("name", "Dự án")
+                    ptech = prj.get("technologies") or []
                     tech_str = ", ".join(ptech) if isinstance(ptech, list) else str(ptech)
-                    pdesc = prj.get("description", "Xây dựng hệ thống backend chịu tải và cung cấp API.")
+                    pdesc = prj.get("description", "")
                     md_lines.append(f"### Dự án: **{pname}**")
-                    md_lines.append(f"- **Công nghệ:** {tech_str}")
-                    md_lines.append(f"- **Mô tả:** {pdesc}")
-                    md_lines.append(f"- **Kết quả:** Đảm bảo hệ thống vận hành ổn định, thời gian phản hồi API trung bình dưới 100ms.\n")
+                    if tech_str:
+                        md_lines.append(f"- **Công nghệ:** {tech_str}")
+                    if pdesc:
+                        md_lines.append(f"- **Mô tả:** {pdesc}\n")
+                    else:
+                        md_lines.append("")
             else:
-                md_lines.append("### Dự án: **Nền tảng Quản trị & Tìm kiếm Việc làm Thông minh**")
-                md_lines.append("- **Công nghệ:** Python, FastAPI, PostgreSQL, Docker, Redis")
-                md_lines.append("- **Mô tả:** Xây dựng hệ thống gợi ý và xử lý hồ sơ ứng viên tự động với kiến trúc phân tầng.")
-                md_lines.append("- **Kết quả:** Xử lý và trích xuất dữ liệu đa định dạng (PDF/DOCX) trong chưa đầy 2 giây.\n")
+                md_lines.append("*(Chưa có dữ liệu dự án trong hồ sơ.)*\n")
 
-            # Education
+            # Education (Zero-fabrication: omit fake university entries)
             md_lines.append("## 🎓 HỌC VẤN (EDUCATION)")
             if educations:
                 for edu in educations:
-                    school = edu.get("school", "Đại học")
-                    field = edu.get("field_of_study", "Công nghệ Thông tin")
-                    syr = edu.get("start_year", "2020")
-                    eyr = edu.get("end_year", "2024")
+                    school = edu.get("school", "Trường học")
+                    field = edu.get("field_of_study", "")
+                    syr = edu.get("start_year", "")
+                    eyr = edu.get("end_year", "")
                     gpa = edu.get("gpa", "")
+                    field_str = f" — Chuyên ngành {field}" if field else ""
+                    yr_str = f" *({syr} – {eyr})*" if (syr or eyr) else ""
                     gpa_str = f" | GPA: {gpa}" if gpa else ""
-                    md_lines.append(f"- **{school}** — Chuyên ngành {field} *({syr} – {eyr}){gpa_str}*")
+                    md_lines.append(f"- **{school}**{field_str}{yr_str}{gpa_str}")
             else:
-                md_lines.append("- **Đại học Bách Khoa / ĐHQG** — Chuyên ngành Công nghệ Thông tin *(2020 – 2024)*")
+                md_lines.append("*(Chưa có dữ liệu học vấn trong hồ sơ.)*")
 
             # Certifications & Languages
             if certifications:
                 md_lines.append("\n## 📜 CHỨNG CHỈ (CERTIFICATIONS)")
                 for cert in certifications:
                     cname = cert.get("name", "")
-                    corg = cert.get("issuing_organization", "")
+                    corg = cert.get("issuer") or cert.get("issuing_organization") or ""
                     org_str = f" — {corg}" if corg else ""
                     md_lines.append(f"- {cname}{org_str}")
 

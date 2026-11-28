@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 import uuid
 from typing import Optional
 from sqlalchemy.orm import Session
-from fastapi import HTTPException, status
+from app.core.exceptions import BadRequestError, ForbiddenError, UnauthorizedError
 from app.models.user import User
 from app.models.profile import CandidateProfile
 from app.models.refresh_token import RefreshToken
@@ -24,10 +24,7 @@ class AuthService:
         normalized_email = request.email.strip().lower()
         existing_user = db.query(User).filter(User.email == normalized_email).first()
         if existing_user:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Email is already in use. Please log in or choose a different email."
-            )
+            raise BadRequestError("Email is already in use. Please log in or choose a different email.")
 
         # Create new user
         user = User(
@@ -54,6 +51,9 @@ class AuthService:
         db.add(empty_profile)
         db.commit()
         db.refresh(user)
+
+        from app.services.notification_service import NotificationService
+        NotificationService.seed_default_notifications_if_empty(db, user.id)
         return user
 
     @staticmethod
@@ -62,16 +62,12 @@ class AuthService:
         normalized_email = email.strip().lower()
         user = db.query(User).filter(User.email == normalized_email).first()
         if not user or not verify_password(password, user.password_hash):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Incorrect email or password.",
+            raise UnauthorizedError(
+                "Incorrect email or password.",
                 headers={"WWW-Authenticate": "Bearer"},
             )
         if not user.is_active:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Account has been deactivated."
-            )
+            raise ForbiddenError("Account has been deactivated.")
         return user
 
     @staticmethod
@@ -100,37 +96,22 @@ class AuthService:
         """Rotate Refresh Token and issue a new Access Token; revoke all tokens on replay."""
         payload = decode_token(refresh_token)
         if not payload or payload.get("type") != "refresh":
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or expired refresh token."
-            )
+            raise UnauthorizedError("Invalid or expired refresh token.")
         user_id_str = payload.get("sub")
         jti = payload.get("jti")
         try:
             user_uuid = uuid.UUID(user_id_str)
         except (ValueError, TypeError):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid token payload."
-            )
+            raise UnauthorizedError("Invalid token payload.")
 
         if not jti or not isinstance(jti, str):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or missing token identifier."
-            )
+            raise UnauthorizedError("Invalid or missing token identifier.")
 
         user = db.query(User).filter(User.id == user_uuid).first()
         if not user:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="User does not exist."
-            )
+            raise UnauthorizedError("User does not exist.")
         if not user.is_active:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="User account has been deactivated."
-            )
+            raise ForbiddenError("User account has been deactivated.")
 
         stored = (
             db.query(RefreshToken)
@@ -138,10 +119,7 @@ class AuthService:
             .first()
         )
         if not stored:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Refresh token is no longer valid."
-            )
+            raise UnauthorizedError("Refresh token is no longer valid.")
 
         now = datetime.now(timezone.utc)
         if stored.revoked_at is not None:
@@ -152,10 +130,7 @@ class AuthService:
                 .update({"revoked_at": now}, synchronize_session=False)
             )
             db.commit()
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Refresh token has already been used or revoked."
-            )
+            raise UnauthorizedError("Refresh token has already been used or revoked.")
 
         new_jti = uuid.uuid4().hex
         expires_delta = timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)

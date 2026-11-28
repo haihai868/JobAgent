@@ -22,9 +22,9 @@ def clarify_node(state: AgentState, config: RunnableConfig) -> Command:
     
     if missing_fields:
         fields_str = ", ".join(missing_fields)
-        question_text = f"To assist you best, could you please provide details about: {fields_str}?"
+        question_text = f"Để hỗ trợ bạn tìm kiếm chính xác hơn, vui lòng cho tôi biết thêm thông tin về: {fields_str}."
     else:
-        question_text = "Could you please provide more details about the job requirements you are looking for?"
+        question_text = "Bạn vui lòng cung cấp thêm chi tiết về yêu cầu công việc bạn đang tìm kiếm nhé."
 
     # Interrupt execution and surface prompt to the caller
     user_answer = interrupt(
@@ -36,12 +36,21 @@ def clarify_node(state: AgentState, config: RunnableConfig) -> Command:
 
     answer_str = str(user_answer) if user_answer is not None else ""
 
-    # When resumed, append user answer and route back to supervisor
+    # When resumed, append user answer, reset stale turn artifacts/hops, and route to supervisor
     return Command(
         goto="supervisor",
         update={
             "messages": [HumanMessage(content=answer_str)],
             "missing_fields": [],
-            "hops": state.get("hops", 0) + 1,
+            "user_query": answer_str,
+            "job_picker_options": None,
+            "fit_analysis": None,
+            "skill_gap_analysis": None,
+            "job_comparison": None,
+            "cv_draft": None,
+            "pending_action": None,
+            "hitl_confirmed": None,
+            "error": None,
+            "hops": 0,
         },
     )

@@ -1,3 +1,4 @@
+import uuid
 import pytest
 from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
 
@@ -350,14 +351,26 @@ def test_summarize_incremental_window_batches_only_new_messages():
 
 
 def test_short_term_memory_api_get_and_delete_thread(client):
-    """Verify GET /memory handles session_summary=None and DELETE ?scope=short_term clears SqliteSaver."""
+    """Verify GET /memory handles session_summary=None and DELETE ?scope=short_term clears SqliteSaver for owner."""
     from agent.graph import graph
 
-    tid = "test-stm-delete-thread"
+    client.post(
+        "/api/v1/auth/register",
+        json={"email": "stm_owner@example.com", "password": "Password123!", "full_name": "STM Owner"},
+    )
+    login_res = client.post(
+        "/api/v1/auth/login",
+        json={"email": "stm_owner@example.com", "password": "Password123!"},
+    )
+    auth_headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+    uid = client.get("/api/v1/auth/me", headers=auth_headers).json()["id"]
+
+    tid = f"test-stm-delete-thread-{uuid.uuid4().hex[:6]}"
     config = {"configurable": {"thread_id": tid}}
     graph.update_state(
         config,
         {
+            "user_id": uid,
             "messages": [
                 HumanMessage(content="Tìm việc Python"),
                 AIMessage(content="Đây là 3 việc làm Python.", name="responder"),
@@ -366,14 +379,17 @@ def test_short_term_memory_api_get_and_delete_thread(client):
         },
     )
 
-    get_res = client.get(f"/api/v1/agent/memory?thread_id={tid}")
+    get_res = client.get(f"/api/v1/agent/memory?thread_id={tid}", headers=auth_headers)
     assert get_res.status_code == 200
     stm = get_res.json()["short_term"]
     assert stm["active_turns_count"] == 2
     assert stm["session_summary"] == ""
     assert stm["estimated_tokens"] > 0
 
-    del_res = client.delete(f"/api/v1/agent/memory?scope=short_term&thread_id={tid}")
+    del_res = client.delete(
+        f"/api/v1/agent/memory?scope=short_term&thread_id={tid}",
+        headers=auth_headers,
+    )
     assert del_res.status_code == 200
 
     snap_after = graph.get_state(config)
