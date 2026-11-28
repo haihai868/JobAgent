@@ -1,10 +1,12 @@
 import React, { useRef, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
   Copy,
   Download,
   FileText,
   RefreshCw,
+  ShieldCheck,
   Trash2,
   UploadCloud,
 } from 'lucide-react';
@@ -111,9 +113,13 @@ export const CVsView: React.FC<CVsViewProps> = ({
     }
   };
 
-  const hasEmojiInDraft = cvDraft
-    ? /[\u{1F300}-\u{1FAFF}]/u.test(cvDraft.markdown_content)
-    : false;
+  const atsReport = cvDraft?.ats_compliance_report ?? null;
+  const missingWarnings = cvDraft?.missing_keywords_warnings ?? [];
+  const atsSafe = atsReport
+    ? atsReport.format_safety_passed && atsReport.zero_hallucination_passed
+    : cvDraft
+      ? !/[\u{1F300}-\u{1FAFF}]/u.test(cvDraft.markdown_content)
+      : false;
 
   return (
     <div>
@@ -371,18 +377,82 @@ export const CVsView: React.FC<CVsViewProps> = ({
                   </div>
                 </div>
                 <div className="kpi-tile">
-                  <div className="kpi-label">Bố cục một cột cho máy quét</div>
+                  <div className="kpi-label">Điểm kiểm định ATS</div>
                   <div className="kpi-value accent" style={{ fontSize: 13 }}>
-                    {hasEmojiInDraft ? 'Cần bỏ ký tự biểu tượng' : 'Đạt cấu trúc chuẩn'}
+                    {atsReport
+                      ? `${atsReport.overall_ats_score}/100 (${atsSafe ? 'Đạt chuẩn máy quét' : 'Cần kiểm tra lại'})`
+                      : atsSafe
+                        ? 'Đạt cấu trúc chuẩn'
+                        : 'Cần bỏ ký tự biểu tượng'}
                   </div>
                 </div>
                 <div className="kpi-tile">
-                  <div className="kpi-label">Điểm nổi bật đã nhấn mạnh</div>
+                  <div className="kpi-label">Độ phủ từ khóa hợp lệ</div>
                   <div className="kpi-value" style={{ fontSize: 13 }}>
-                    {cvDraft.highlights.length} hạng mục
+                    {atsReport
+                      ? `${atsReport.keyword_coverage_pct}% (${atsReport.matched_keywords_count}/${atsReport.total_jd_keywords_count})`
+                      : `${cvDraft.highlights.length} hạng mục`}
                   </div>
                 </div>
               </div>
+
+              {atsReport && (
+                <div
+                  className="card-elevated"
+                  style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600 }}>
+                      <ShieldCheck size={14} style={{ color: 'var(--color-brand-text)' }} />
+                      Chi tiết điểm chuẩn ATS
+                    </span>
+                    <span className={`badge ${atsSafe ? 'badge-emerald' : 'badge-amber'}`}>
+                      {atsSafe ? '0 emoji • Trung thực hồ sơ' : 'Có cảnh báo ATS'}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    <span className="badge badge-neutral">
+                      Cấu trúc: {atsReport.breakdown.structure_score}/30
+                    </span>
+                    <span className="badge badge-neutral">
+                      Từ khóa: {atsReport.breakdown.keyword_coverage_score}/40
+                    </span>
+                    <span className="badge badge-neutral">
+                      STAR/XYZ: {atsReport.breakdown.star_action_score}/20
+                    </span>
+                    <span className="badge badge-neutral">
+                      Chống bịa đặt: {atsReport.breakdown.zero_hallucination_score}/10
+                    </span>
+                  </div>
+                  {atsReport.violations.length > 0 && (
+                    <div style={{ fontSize: 11.5, color: 'var(--color-amber-text)' }}>
+                      {atsReport.violations.join(' • ')}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {missingWarnings.length > 0 && (
+                <div
+                  className="card-elevated"
+                  style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600 }}>
+                    <AlertCircle size={14} style={{ color: 'var(--color-amber-text)', flexShrink: 0 }} />
+                    <span>Từ khóa JD chưa có trong hồ sơ (không tự chèn để giữ trung thực)</span>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {missingWarnings.map((kw) => (
+                      <span key={kw} className="badge badge-amber">
+                        {kw}
+                      </span>
+                    ))}
+                  </div>
+                  <div style={{ fontSize: 11.5, color: 'var(--color-text-muted)' }}>
+                    Nếu bạn đã có kinh nghiệm với các kỹ năng trên, hãy bổ sung vào Hồ sơ năng lực trước khi tạo lại CV.
+                  </div>
+                </div>
+              )}
 
               {cvDraft.highlights.length > 0 && (
                 <div

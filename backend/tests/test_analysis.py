@@ -11,7 +11,11 @@ from app.schemas.analysis import (
     StructuredGapBridgeItem,
     StructuredSkillGapInsight,
     StructuredComparisonInsight,
+    StructuredCVDraft,
+    StructuredCVExperienceRewrite,
+    StructuredCVProjectRewrite,
 )
+from app.services.ats_cv_engine import validate_ats_compliance
 from agent.tools.analysis_tools import (
     analyze_candidate_job_match,
     analyze_job_skill_gap,
@@ -1090,6 +1094,262 @@ def test_write_db_agent_hitl_resume_formats_clean_vietnamese():
 
     cmd_cancel = _execute_pending_decision({"hops": 1, "is_multi_intent": False}, pending, confirmed=False)
     assert "Đã hủy thao tác" in cmd_cancel.update["messages"][-1].content
+
+
+# ---------------------------------------------------------------------------
+# IMP-14C: True ATS CV Engine & ATSComplianceValidator Tests
+# ---------------------------------------------------------------------------
+
+
+def test_imp14c_ats_parser_safe_formatting_no_emoji_no_table(client):
+    """Verify VI & EN ATS CV drafts have 0 header emojis, 0 tables, and standardized experience lines."""
+    import re
+    headers, jobs = _setup_candidate_and_jobs(client)
+    emoji_re = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF\u2B50\u2B55\uFE0F]")
+
+    for lang in ("vi", "en"):
+        res = client.post(
+            "/api/v1/analysis/generate-cv",
+            json={"target_job_id": jobs[0]["id"], "language": lang},
+            headers=headers,
+        )
+        assert res.status_code == 200
+        data = res.json()
+        md = data["markdown_content"]
+
+        # 0 emojis anywhere in headers or contact block
+        header_lines = [ln for ln in md.splitlines() if ln.strip().startswith("#")]
+        assert all(not emoji_re.search(ln) for ln in header_lines)
+        assert not emoji_re.search("\n".join(md.splitlines()[:6]))
+        assert "| ---" not in md
+        assert "<table" not in md.lower()
+
+        report = data["ats_compliance_report"]
+        assert report is not None
+        assert report["format_safety_passed"] is True
+        assert report["zero_hallucination_passed"] is True
+        assert report["emoji_count_in_headers"] == 0
+        assert report["table_detected"] is False
+        assert 0 <= report["overall_ats_score"] <= 100
+
+
+def test_imp14c_zero_fabrication_three_tier_keywords_and_nl_negation(client, db_session):
+    """Verify 3-class keyword handling (matched, transferable sibling, unowned missing) and NL negation filter."""
+    email = f"ats_3tier_{uuid.uuid4().hex[:6]}@example.com"
+    client.post("/api/v1/auth/register", json={"email": email, "password": "Password123!", "full_name": "Tran Thi B"})
+    token = client.post("/api/v1/auth/login", json={"email": email, "password": "Password123!"}).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    uid = uuid.UUID(client.get("/api/v1/auth/me", headers=headers).json()["id"])
+
+    client.put(
+        "/api/v1/candidate-profile",
+        json={
+            "summary": "Backend Developer",
+            "target_roles": ["Backend Engineer"],
+            "skills": [
+                {"name": "Python", "category": "technical"},
+                {"name": "PostgreSQL", "category": "technical"},
+                {"name": "FastAPI", "category": "technical"},
+            ],
+            "experiences": [
+                {
+                    "company": "VietPay",
+                    "position": "Backend Developer",
+                    "start_date": "01/2023",
+                    "end_date": "Hiện tại",
+                    "description": "Phát triển REST API bằng FastAPI và PostgreSQL.",
+                }
+            ],
+            "projects": [
+                {
+                    "name": "Payment Gateway",
+                    "technologies": ["FastAPI", "PostgreSQL"],
+                    "description": "Xây dựng dịch vụ xử lý thanh toán.",
+                }
+            ],
+        },
+        headers=headers,
+    )
+
+    job = Job(
+        source="TestSeed",
+        external_id=f"ats_job_{uuid.uuid4().hex[:6]}",
+        title="Senior Backend Engineer",
+        company="FinCore",
+        location="Hanoi",
+        employment_type="Full-time",
+        is_remote=False,
+        description="Build microservices using FastAPI, PostgreSQL, MySQL, Kafka and Rust.",
+        required_skills=["PostgreSQL", "MySQL", "Kafka", "Rust"],
+        preferred_skills=["Redis"],
+        experience_requirements={"level": "senior"},
+    )
+    db_session.add(job)
+    db_session.commit()
+
+    draft = AnalysisService.generate_cv_draft(
+        db_session,
+        uid,
+        target_job_id=job.id,
+        natural_language_input="Có kinh nghiệm tối ưu cache với Redis nhưng chưa biết Kafka hay Rust.",
+        language="vi",
+    )
+
+    # Redis (affirmative NL) allowed; Kafka & Rust (negated NL / JD-only) blocked from TECHNICAL SKILLS
+    owned_lower = [s.lower() for s in draft.structured_data["skills"]]
+    assert "redis" in owned_lower
+    assert "kafka" not in owned_lower
+    assert "rust" not in owned_lower
+    assert "Kafka" in draft.missing_keywords_warnings
+    assert "Rust" in draft.missing_keywords_warnings
+    # Sibling tech MySQL surfaced cleanly via PostgreSQL transferable_skills, NOT claimed as owned MySQL
+    assert any("PostgreSQL" in item and "MySQL" in item for item in draft.transferable_skills)
+    # Experience header follows Title | Company | Date
+    assert "### Backend Developer | VietPay | 01/2023 – Hiện tại" in draft.markdown_content
+    # XYZ placeholder added honestly since source had no numeric metrics
+    assert "[X]%" in draft.markdown_content
+    assert draft.ats_compliance_report.zero_hallucination_passed is True
+    assert draft.ats_compliance_report.format_safety_passed is True
+
+
+def test_imp14c_llm_structured_output_guard_strips_hallucinations(client, db_session):
+    """Verify Tier-2 Post-Validation Guard recovers cleanly from fabricated skills, numbers, and bad anchors."""
+    headers, _ = _setup_candidate_and_jobs(client)
+    uid = uuid.UUID(client.get("/api/v1/auth/me", headers=headers).json()["id"])
+
+    job = Job(
+        source="TestSeed",
+        external_id=f"guard_{uuid.uuid4().hex[:6]}",
+        title="Platform Engineer",
+        company="GuardCloud",
+        location="Hanoi",
+        employment_type="Full-time",
+        is_remote=True,
+        description="Need Python, Rust, and Kafka.",
+        required_skills=["Python", "Rust", "Kafka"],
+        preferred_skills=[],
+        experience_requirements={"level": "mid"},
+    )
+    db_session.add(job)
+    db_session.commit()
+
+    class FakeCVRunner:
+        def invoke(self, _msgs):
+            return StructuredCVDraft(
+                professional_summary="Backend developer skilled in Python and FastAPI.",
+                rewritten_experiences=[
+                    StructuredCVExperienceRewrite(
+                        anchor_index=0,
+                        bullets=[
+                            "Triển khai hệ thống Kafka và Rust giúp tăng 85% tốc độ xử lý.",
+                            "Xây dựng dịch vụ Python giúp cải thiện 45% hiệu năng API.",
+                        ],
+                    ),
+                    StructuredCVExperienceRewrite(
+                        anchor_index=99,  # invalid fabricated anchor
+                        bullets=["Worked at Hallucinated Corp using Rust."],
+                    ),
+                ],
+                rewritten_projects=[
+                    StructuredCVProjectRewrite(
+                        anchor_index=0,
+                        bullets=["Phát triển FastAPI microservice xử lý 5000 requests mỗi giây."],
+                    )
+                ],
+                tailoring_highlights=[
+                    "Nhấn mạnh kinh nghiệm Rust chuyên sâu.",  # should be stripped
+                    "Nhấn mạnh kinh nghiệm FastAPI và Docker thực tế.",  # should stay
+                ],
+            )
+
+    class FakeCVLLM:
+        def with_structured_output(self, _schema):
+            return FakeCVRunner()
+
+    draft = AnalysisService.generate_cv_draft(
+        db_session,
+        uid,
+        target_job_id=job.id,
+        language="vi",
+        llm_provider=FakeCVLLM(),
+    )
+
+    assert draft.analysis_tier == "hybrid_llm"
+    assert "Rust" not in draft.markdown_content
+    assert "Kafka" not in draft.markdown_content
+    assert "Hallucinated Corp" not in draft.markdown_content
+    assert "85%" not in draft.markdown_content
+    # Invented 45% must be replaced with honest [X]% placeholder since source lacked numbers
+    assert "45%" not in draft.markdown_content
+    assert "[X]%" in draft.markdown_content
+    assert draft.ats_compliance_report.zero_hallucination_passed is True
+    assert "Nhấn mạnh kinh nghiệm Rust chuyên sâu." not in draft.highlights
+    assert "Nhấn mạnh kinh nghiệm FastAPI và Docker thực tế." in draft.highlights
+    assert "Rust" in draft.missing_keywords_warnings
+
+
+def test_imp14c_llm_failure_fallback_and_missing_target_job(client, db_session):
+    """Verify graceful fallback when Tier-2 LLM errors and 404 NotFoundError when target_job_id does not exist."""
+    headers, jobs = _setup_candidate_and_jobs(client)
+
+    missing_res = client.post(
+        "/api/v1/analysis/generate-cv",
+        json={"target_job_id": str(uuid.uuid4())},
+        headers=headers,
+    )
+    assert missing_res.status_code == 404
+
+    class FailingRunner:
+        def invoke(self, _msgs):
+            raise RuntimeError("Simulated LLM timeout")
+
+    class FailingLLM:
+        def with_structured_output(self, _schema):
+            return FailingRunner()
+
+    uid = uuid.UUID(client.get("/api/v1/auth/me", headers=headers).json()["id"])
+    draft = AnalysisService.generate_cv_draft(
+        db_session,
+        uid,
+        target_job_id=uuid.UUID(jobs[0]["id"]),
+        llm_provider=FailingLLM(),
+    )
+    assert draft.analysis_tier == "hybrid_deterministic"
+    assert draft.ats_compliance_report is not None
+    assert draft.ats_compliance_report.format_safety_passed is True
+
+
+def test_imp14c_ats_validator_detects_violations_accurately():
+    """Verify validate_ats_compliance flags emojis, Markdown tables, and injected unowned skills."""
+    bad_markdown = """# CANDIDATE
+**Backend Developer**
+📧 test@example.com
+
+## 🎯 PROFESSIONAL SUMMARY
+Python developer.
+
+## 🛠️ TECHNICAL SKILLS
+- Languages: Python, Rust, Kafka
+
+## WORK EXPERIENCE
+| Role | Company |
+| --- | --- |
+| Dev | Acme |
+"""
+    report = validate_ats_compliance(
+        markdown_content=bad_markdown,
+        allowed_owned_skills=["Python"],
+        jd_keywords=["Python", "Rust", "Kafka"],
+        jd_only_skills=["Rust", "Kafka"],
+        has_experiences=True,
+    )
+    assert report.format_safety_passed is False
+    assert report.zero_hallucination_passed is False
+    assert report.emoji_count_in_headers >= 3
+    assert report.table_detected is True
+    assert report.breakdown.zero_hallucination_score == 0
+    assert report.breakdown.structure_score < 30
+    assert len(report.violations) >= 3
 
 
 

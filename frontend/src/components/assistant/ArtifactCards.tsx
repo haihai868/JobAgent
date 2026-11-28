@@ -282,53 +282,69 @@ export const CVDraftMiniCard: React.FC<{
   data: CVDraftResponse;
   onCopy: (content: string) => void;
   onDownload: (title: string, content: string) => void;
-}> = ({ data, onCopy, onDownload }) => (
-  <div className="artifact-card">
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-      <strong style={{ fontSize: 13 }}>{data.title}</strong>
-      <span className="badge badge-accent">Bản thảo ATS</span>
-    </div>
-    {data.target_job_title && (
-      <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>
-        Tối ưu cho vị trí: {data.target_job_title}
-        {data.target_company ? ` • ${data.target_company}` : ''}
+}> = ({ data, onCopy, onDownload }) => {
+  const report = data.ats_compliance_report;
+  const missingWarnings = data.missing_keywords_warnings ?? [];
+  const atsPass = report
+    ? report.format_safety_passed && report.zero_hallucination_passed
+    : true;
+
+  return (
+    <div className="artifact-card">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <strong style={{ fontSize: 13 }}>{data.title}</strong>
+        <span className={`badge ${report ? (atsPass ? 'badge-emerald' : 'badge-amber') : 'badge-accent'}`}>
+          {report ? `ATS ${report.overall_ats_score}/100` : 'Bản thảo ATS'}
+        </span>
       </div>
-    )}
-    <div
-      style={{
-        maxHeight: 170,
-        overflowY: 'auto',
-        padding: 10,
-        borderRadius: 'var(--radius-sm)',
-        backgroundColor: 'var(--color-bg-app)',
-        border: '1px solid var(--color-border-subtle)',
-        fontSize: 11.5,
-        whiteSpace: 'pre-wrap',
-        color: 'var(--color-text-secondary)',
-      }}
-    >
-      {data.markdown_content}
-    </div>
-    <div style={{ display: 'flex', gap: 8 }}>
-      <button
-        type="button"
-        className="btn btn-primary btn-sm"
-        onClick={() => onCopy(data.markdown_content)}
+      {data.target_job_title && (
+        <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>
+          Tối ưu cho vị trí: {data.target_job_title}
+          {data.target_company ? ` • ${data.target_company}` : ''}
+          {report ? ` • Phủ từ khóa ${report.keyword_coverage_pct}%` : ''}
+        </div>
+      )}
+      {missingWarnings.length > 0 && (
+        <div style={{ fontSize: 11.5, color: 'var(--color-amber-text)', lineHeight: 1.45 }}>
+          Chưa đưa vào CV (chưa có trong hồ sơ): {missingWarnings.slice(0, 5).join(', ')}
+        </div>
+      )}
+      <div
+        style={{
+          maxHeight: 170,
+          overflowY: 'auto',
+          padding: 10,
+          borderRadius: 'var(--radius-sm)',
+          backgroundColor: 'var(--color-bg-app)',
+          border: '1px solid var(--color-border-subtle)',
+          fontSize: 11.5,
+          whiteSpace: 'pre-wrap',
+          color: 'var(--color-text-secondary)',
+        }}
       >
-        <Copy size={12} />
-        Sao chép Markdown
-      </button>
-      <button
-        type="button"
-        className="btn btn-secondary btn-sm"
-        onClick={() => onDownload(data.title, data.markdown_content)}
-      >
-        <Download size={12} />
-        Tải tệp .md
-      </button>
+        {data.markdown_content}
+      </div>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button
+          type="button"
+          className="btn btn-primary btn-sm"
+          onClick={() => onCopy(data.markdown_content)}
+        >
+          <Copy size={12} />
+          Sao chép Markdown
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          onClick={() => onDownload(data.title, data.markdown_content)}
+        >
+          <Download size={12} />
+          Tải tệp .md
+        </button>
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 export const PendingActionCard: React.FC<{
   action: PendingActionPayload;

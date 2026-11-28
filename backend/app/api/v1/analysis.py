@@ -1,10 +1,11 @@
 import uuid
-from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import Optional
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.api.deps import get_current_user_optional, get_current_user
+from app.core.exceptions import UnauthorizedError
+from app.api.deps import get_current_user_optional
 from app.models.user import User
 from app.schemas.analysis import (
     MatchAnalysisRequest,
@@ -32,10 +33,7 @@ def analyze_candidate_job_match(
     Calculates overall Match Score (%), matched and missing skills, key strengths, and tailored advice.
     """
     if not current_user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Vui lòng đăng nhập để phân tích mức độ phù hợp với hồ sơ của bạn."
-        )
+        raise UnauthorizedError("Vui lòng đăng nhập để phân tích mức độ phù hợp với hồ sơ của bạn.")
     return AnalysisService.analyze_match(db, current_user.id, request.job_id)
 
 
@@ -50,10 +48,7 @@ def analyze_job_skill_gap(
     Identifies missing required and preferred skills, categorizes them by importance, and proposes an actionable learning plan.
     """
     if not current_user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Vui lòng đăng nhập để phân tích lỗ hổng kỹ năng."
-        )
+        raise UnauthorizedError("Vui lòng đăng nhập để phân tích lỗ hổng kỹ năng.")
     return AnalysisService.analyze_skill_gap(db, current_user.id, request.job_id)
 
 
@@ -68,10 +63,7 @@ def compare_multiple_jobs(
     Evaluates 2 to 5 job postings side-by-side against candidate profile, ranking them by match score.
     """
     if not current_user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Vui lòng đăng nhập để thực hiện so sánh nhiều công việc."
-        )
+        raise UnauthorizedError("Vui lòng đăng nhập để thực hiện so sánh nhiều công việc.")
     return AnalysisService.compare_multiple_jobs(db, current_user.id, request.job_ids)
 
 
@@ -87,10 +79,7 @@ def generate_cv_draft(
     or a combination of both, optionally tailored for a specific job.
     """
     if not current_user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Vui lòng đăng nhập để sinh bản thảo CV cá nhân."
-        )
+        raise UnauthorizedError("Vui lòng đăng nhập để sinh bản thảo CV cá nhân.")
     return AnalysisService.generate_cv_draft(
         db,
         current_user.id,

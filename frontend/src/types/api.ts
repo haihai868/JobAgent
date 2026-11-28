@@ -283,6 +283,26 @@ export interface JobComparisonResponse {
   analysis_tier?: string;
 }
 
+export interface ATSComplianceBreakdown {
+  structure_score: number;
+  keyword_coverage_score: number;
+  star_action_score: number;
+  zero_hallucination_score: number;
+}
+
+export interface ATSComplianceReport {
+  overall_ats_score: number;
+  keyword_coverage_pct: number;
+  matched_keywords_count: number;
+  total_jd_keywords_count: number;
+  format_safety_passed: boolean;
+  zero_hallucination_passed: boolean;
+  emoji_count_in_headers: number;
+  table_detected: boolean;
+  violations: string[];
+  breakdown: ATSComplianceBreakdown;
+}
+
 export interface CVDraftResponse {
   title: string;
   markdown_content: string;
@@ -290,6 +310,10 @@ export interface CVDraftResponse {
   target_company?: string | null;
   highlights: string[];
   structured_data?: Record<string, unknown> | null;
+  ats_compliance_report?: ATSComplianceReport | null;
+  missing_keywords_warnings?: string[];
+  transferable_skills?: string[];
+  analysis_tier?: string;
 }
 
 export interface PendingActionPayload {

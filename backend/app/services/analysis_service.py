@@ -3,12 +3,17 @@ import re
 from typing import List, Dict, Any, Optional, Set
 from sqlalchemy.orm import Session
 from app.core.exceptions import BadRequestError, NotFoundError
-from langchain_core.messages import SystemMessage, HumanMessage
 
 from app.models.job import Job
 from app.models.profile import CandidateProfile
-from app.models.user import User
-from app.integrations.llm import model, is_llm_configured
+from app.services.ats_cv_engine import (
+    ATSCVEngine,
+    EXTENDED_TECH_KEYWORDS,
+    SKILL_ALIAS_MAP,
+    enrich_with_llm,
+    extract_skills_from_text,
+    normalize_skill,
+)
 from app.services.taxonomy_service import TaxonomyService
 from app.schemas.analysis import (
     MatchAnalysisResponse,
@@ -23,66 +28,6 @@ from app.schemas.analysis import (
     JobComparisonResponse,
     CVDraftResponse,
 )
-
-
-SKILL_ALIAS_MAP: Dict[str, str] = {
-    "ts": "typescript",
-    "js": "javascript",
-    "py": "python",
-    "pg": "postgresql",
-    "mongo": "mongodb",
-    "aws": "aws",
-    "gcp": "gcp",
-    "azure": "azure",
-    "cicd": "ci_cd",
-    "ci/cd": "ci_cd",
-    "githubactions": "ci_cd",
-    "github actions": "ci_cd",
-    "nextjs": "nextjs",
-    "next.js": "nextjs",
-    "fastapi": "fastapi",
-    "rag": "rag",
-    "langchain": "langchain",
-    "langgraph": "langgraph",
-    "rabbitmq": "rabbitmq",
-    "graphql": "graphql",
-    "grpc": "grpc",
-    "pytest": "pytest",
-    "k8s": "kubernetes",
-}
-
-EXTENDED_TECH_KEYWORDS: Dict[str, str] = {
-    "docker": "Docker",
-    "kubernetes": "Kubernetes",
-    "redis": "Redis",
-    "kafka": "Kafka",
-    "rabbitmq": "RabbitMQ",
-    "aws": "AWS",
-    "gcp": "GCP",
-    "azure": "Azure",
-    "ci/cd": "CI/CD",
-    "microservices": "Microservices",
-    "unit test": "Unit Test",
-    "pytest": "Pytest",
-    "postgresql": "PostgreSQL",
-    "mongodb": "MongoDB",
-    "elasticsearch": "Elasticsearch",
-    "graphql": "GraphQL",
-    "grpc": "gRPC",
-    "typescript": "TypeScript",
-    "next.js": "Next.js",
-    "tailwind": "Tailwind",
-    "pytorch": "PyTorch",
-    "tensorflow": "TensorFlow",
-    "langchain": "LangChain",
-    "langgraph": "LangGraph",
-    "rag": "RAG",
-    "prometheus": "Prometheus",
-    "grafana": "Grafana",
-    "terraform": "Terraform",
-    "linux": "Linux",
-    "nginx": "Nginx",
-}
 
 SKILL_BRIDGE_KNOWLEDGE: Dict[str, Dict[str, Any]] = {
     "kubernetes": {
@@ -168,12 +113,7 @@ SKILL_BRIDGE_KNOWLEDGE: Dict[str, Dict[str, Any]] = {
 }
 
 
-def _normalize_skill(skill: str) -> str:
-    """Normalize skill name via common alias map and O(1) In-Memory Open Taxonomy Cache."""
-    raw_lower = str(skill or "").strip().lower()
-    compact = re.sub(r"[\.\-\_\s]+", "", raw_lower)
-    mapped = SKILL_ALIAS_MAP.get(raw_lower) or SKILL_ALIAS_MAP.get(compact) or skill
-    return TaxonomyService.resolve_skill(mapped, allow_ai_learning=False).canonical_name
+_normalize_skill = normalize_skill
 
 
 class AnalysisService:
@@ -214,19 +154,7 @@ class AnalysisService:
         llm_provider: Any = None,
     ) -> Optional[Any]:
         """Tier-2 helper: invoke structured LLM safely with graceful fallback to None."""
-        active_llm = llm_provider if llm_provider is not None else (model if is_llm_configured() else None)
-        if active_llm is None or not hasattr(active_llm, "with_structured_output"):
-            return None
-
-        try:
-            structured_llm = active_llm.with_structured_output(schema_cls)
-            result = structured_llm.invoke([
-                SystemMessage(content=system_prompt),
-                HumanMessage(content=user_prompt),
-            ])
-            return result
-        except Exception:
-            return None
+        return enrich_with_llm(schema_cls, system_prompt, user_prompt, llm_provider=llm_provider)
 
     @classmethod
     def _extract_deep_jd_skills(cls, job: Job, db: Optional[Session] = None) -> List[str]:
@@ -234,37 +162,12 @@ class AnalysisService:
         Scan job.description using word-boundary EXTENDED_TECH_KEYWORDS regex and Open Taxonomy Cache,
         deduplicating against required_skills and preferred_skills.
         """
-        text_content = job.description or ""
-        if not text_content.strip():
-            return []
-
         existing_norm: Set[str] = {
             _normalize_skill(s)
             for s in ((job.required_skills or []) + (job.preferred_skills or []))
             if s
         }
-        found: List[str] = []
-        seen_norm: Set[str] = set()
-
-        def _register_candidate(display_name: str) -> None:
-            norm = _normalize_skill(display_name)
-            if not norm or norm in existing_norm or norm in seen_norm:
-                return
-            seen_norm.add(norm)
-            found.append(display_name)
-
-        # 1. Word-boundary match for curated EXTENDED_TECH_KEYWORDS
-        text_lower = text_content.lower()
-        for kw, display_name in EXTENDED_TECH_KEYWORDS.items():
-            pattern = rf"(?<![A-Za-z0-9]){re.escape(kw)}(?![A-Za-z0-9])"
-            if re.search(pattern, text_lower):
-                _register_candidate(display_name)
-
-        # 2. Scan via In-Memory Open Taxonomy Cache
-        for scanned_dto in TaxonomyService.scan_text_for_skills(text_content, db=db):
-            _register_candidate(scanned_dto.display_name)
-
-        return found
+        return extract_skills_from_text(job.description or "", existing_norm=existing_norm, db=db)
 
     @staticmethod
     def _match_record_skills(
@@ -1215,231 +1118,17 @@ class AnalysisService:
         target_job_id: Optional[uuid.UUID] = None,
         natural_language_input: Optional[str] = None,
         language: str = "vi",
+        llm_provider: Any = None,
     ) -> CVDraftResponse:
         """
-        AG-17: Generate a tailored, ATS-compliant Markdown CV draft.
-        Can be generated from Candidate Profile data, from natural language descriptions,
-        or a hybrid combination of both, optionally tailored for a target job.
+        AG-17 / IMP-14C: Generate a tailored, ATS-compliant Markdown CV draft
+        via 2-Tier Hybrid ATSCVEngine + ATSComplianceValidator.
         """
-        user = db.query(User).filter(User.id == user_id).first()
-        profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == user_id).first()
-        job = db.query(Job).filter(Job.id == target_job_id).first() if target_job_id else None
-
-        user_name = user.full_name if user and user.full_name else "Ứng viên"
-        user_email = user.email if user and user.email else "candidate@example.com"
-
-        # Gather base information from profile
-        skills = cls._get_raw_profile_skills(profile) if profile else []
-        target_roles = profile.target_roles if profile and profile.target_roles else []
-        summary = profile.summary if profile and profile.summary else ""
-        experiences = profile.experiences if profile and profile.experiences else []
-        projects = profile.projects if profile and profile.projects else []
-        educations = profile.educations if profile and profile.educations else []
-        certifications = profile.certifications if profile and profile.certifications else []
-        languages = profile.languages if profile and profile.languages else []
-
-        # Determine primary target role
-        target_role = (
-            job.title if job else
-            (target_roles[0] if target_roles else "Software Engineer")
+        return ATSCVEngine.generate_cv_draft(
+            db=db,
+            user_id=user_id,
+            target_job_id=target_job_id,
+            natural_language_input=natural_language_input,
+            language=language,
+            llm_provider=llm_provider,
         )
-
-        highlights: List[str] = []
-        highlights.append("Cấu trúc bản thảo CV được chuẩn hóa theo tiêu chuẩn hệ thống quét hồ sơ tự động (ATS).")
-
-        if job:
-            highlights.append(f"Tối ưu hóa từ khóa và kỹ năng mục tiêu theo vị trí '{job.title}' tại {job.company}.")
-        if natural_language_input:
-            highlights.append("Đã trích xuất và kết hợp các thông tin bổ sung từ mô tả bằng ngôn ngữ tự nhiên của bạn.")
-
-        # Try generating via LLM if available, not in test mode, and API key present
-        llm_markdown: Optional[str] = None
-        is_testing = not is_llm_configured()
-        if not is_testing:
-            try:
-                if model:
-                    from langchain_core.messages import SystemMessage, HumanMessage
-                    sys_prompt = (
-                        "Bạn là chuyên gia tư vấn viết CV và tối ưu hồ sơ nghề nghiệp hàng đầu. "
-                        "Hãy sinh một bản thảo CV đầy đủ, ấn tượng, chuyên nghiệp bằng định dạng Markdown chuẩn ATS. "
-                        f"Ngôn ngữ trình bày: {'Tiếng Việt' if language == 'vi' else 'English'}.\n\n"
-                        "Yêu cầu:\n"
-                        "1. Bố cục đầy đủ: Header liên hệ, Tóm tắt mục tiêu (Professional Summary), Kỹ năng chuyên môn (Technical Skills), "
-                        "Kinh nghiệm làm việc (viết theo mô hình STAR có số liệu định lượng), Dự án nổi bật, Học vấn & Chứng chỉ, Ngoại ngữ.\n"
-                        "2. Nếu có mô tả ngôn ngữ tự nhiên từ người dùng, hãy tích hợp một cách trung thực và làm nổi bật các chi tiết đó.\n"
-                        "3. Nếu có vị trí mục tiêu, hãy điều chỉnh tiêu đề và từ khóa để làm nổi bật sự phù hợp tối đa."
-                    )
-
-                    user_context = [
-                        f"Họ tên: {user_name}",
-                        f"Email: {user_email}",
-                        f"Vị trí mục tiêu: {target_role}",
-                    ]
-                    if summary:
-                        user_context.append(f"Tóm tắt hiện tại: {summary}")
-                    if skills:
-                        user_context.append(f"Kỹ năng hiện có: {', '.join(skills)}")
-                    if experiences:
-                        user_context.append(f"Kinh nghiệm làm việc: {experiences}")
-                    if projects:
-                        user_context.append(f"Dự án nổi bật: {projects}")
-                    if educations:
-                        user_context.append(f"Học vấn: {educations}")
-                    if job:
-                        user_context.append(
-                            f"Công việc mục tiêu: {job.title} tại {job.company}\n"
-                            f"Mô tả JD: {job.description}\n"
-                            f"Kỹ năng yêu cầu: {job.required_skills}\n"
-                            f"Kỹ năng ưu tiên: {job.preferred_skills}"
-                        )
-                    if natural_language_input:
-                        user_context.append(f"Yêu cầu / Mô tả bổ sung bằng ngôn ngữ tự nhiên của ứng viên:\n{natural_language_input}")
-
-                    prompt_content = "\n\n".join(user_context)
-                    response = model.invoke([
-                        SystemMessage(content=sys_prompt),
-                        HumanMessage(content=prompt_content)
-                    ])
-                    if response and response.content:
-                        llm_markdown = response.content if isinstance(response.content, str) else str(response.content)
-            except Exception:
-                llm_markdown = None
-
-        # Robust Fallback Markdown Template Builder
-        if not llm_markdown or len(llm_markdown.strip()) < 50:
-            md_lines = []
-            md_lines.append(f"# {user_name.upper()}")
-            md_lines.append(f"**{target_role}**")
-            md_lines.append(f"📧 {user_email} | 📍 Việt Nam | 💼 LinkedIn / GitHub\n")
-            md_lines.append("---\n")
-
-            # Summary
-            md_lines.append("## 🎯 TÓM TẮT CHUYÊN MÔN (PROFESSIONAL SUMMARY)")
-            if natural_language_input and not summary:
-                md_lines.append(f"{natural_language_input.strip()}\n")
-            elif natural_language_input and summary:
-                md_lines.append(f"{summary.strip()} {natural_language_input.strip()}\n")
-            elif summary:
-                md_lines.append(f"{summary.strip()}\n")
-            else:
-                md_lines.append(
-                    f"Kỹ sư phần mềm nhiệt huyết với nền tảng kỹ thuật vững chắc, định hướng phát triển chuyên sâu "
-                    f"ở vai trò {target_role}. Có khả năng làm việc độc lập và phối hợp nhóm hiệu quả, sẵn sàng đóng góp "
-                    f"vào các dự án phát triển sản phẩm công nghệ cao.\n"
-                )
-
-            # Skills (Zero-fabrication: never inject unowned JD required skills or placeholder tech stacks)
-            md_lines.append("## 🛠️ KỸ NĂNG CHUYÊN MÔN (TECHNICAL SKILLS)")
-            merged_skills = list(skills)
-            if job and job.required_skills:
-                owned_norm = {_normalize_skill(s) for s in merged_skills}
-                missing_jd_skills = [
-                    req_s for req_s in job.required_skills if _normalize_skill(req_s) not in owned_norm
-                ]
-                if missing_jd_skills:
-                    highlights.append(
-                        f"Từ khóa JD bạn chưa có trong hồ sơ (không tự chèn vào CV để tránh sai lệch): {', '.join(missing_jd_skills[:6])}"
-                    )
-
-            if merged_skills:
-                md_lines.append(f"- **Kỹ năng cốt lõi:** {', '.join(merged_skills[:8])}")
-                if len(merged_skills) > 8:
-                    md_lines.append(f"- **Công cụ & Kỹ thuật bổ trợ:** {', '.join(merged_skills[8:])}")
-            else:
-                md_lines.append("- *Chưa cập nhật danh sách kỹ năng trong hồ sơ ứng viên.*")
-            md_lines.append("")
-
-            # Experience (Zero-fabrication: render only grounded profile experiences)
-            md_lines.append("## 💼 KINH NGHIỆM LÀM VIỆC (PROFESSIONAL EXPERIENCE)")
-            if experiences:
-                for exp in experiences:
-                    cname = exp.get("company", "Doanh nghiệp")
-                    crole = exp.get("role") or exp.get("position") or target_role
-                    sdate = exp.get("start_date", "")
-                    edate = exp.get("end_date", "Hiện tại")
-                    period = f" *({sdate} – {edate})*" if (sdate or edate) else ""
-                    desc = exp.get("description", "")
-                    md_lines.append(f"### {crole} — **{cname}**{period}")
-                    if desc:
-                        md_lines.append(f"- {desc}\n")
-                    else:
-                        md_lines.append("")
-            else:
-                md_lines.append("*(Chưa có dữ liệu kinh nghiệm làm việc trong hồ sơ — hãy bổ sung kinh nghiệm hoặc mô tả trực tiếp để AI định dạng giúp bạn.)*\n")
-
-            # Projects (Zero-fabrication: render only grounded profile projects)
-            md_lines.append("## 🚀 DỰ ÁN NỔI BẬT (KEY PROJECTS)")
-            if projects:
-                for prj in projects:
-                    pname = prj.get("name", "Dự án")
-                    ptech = prj.get("technologies") or []
-                    tech_str = ", ".join(ptech) if isinstance(ptech, list) else str(ptech)
-                    pdesc = prj.get("description", "")
-                    md_lines.append(f"### Dự án: **{pname}**")
-                    if tech_str:
-                        md_lines.append(f"- **Công nghệ:** {tech_str}")
-                    if pdesc:
-                        md_lines.append(f"- **Mô tả:** {pdesc}\n")
-                    else:
-                        md_lines.append("")
-            else:
-                md_lines.append("*(Chưa có dữ liệu dự án trong hồ sơ.)*\n")
-
-            # Education (Zero-fabrication: omit fake university entries)
-            md_lines.append("## 🎓 HỌC VẤN (EDUCATION)")
-            if educations:
-                for edu in educations:
-                    school = edu.get("school", "Trường học")
-                    field = edu.get("field_of_study", "")
-                    syr = edu.get("start_year", "")
-                    eyr = edu.get("end_year", "")
-                    gpa = edu.get("gpa", "")
-                    field_str = f" — Chuyên ngành {field}" if field else ""
-                    yr_str = f" *({syr} – {eyr})*" if (syr or eyr) else ""
-                    gpa_str = f" | GPA: {gpa}" if gpa else ""
-                    md_lines.append(f"- **{school}**{field_str}{yr_str}{gpa_str}")
-            else:
-                md_lines.append("*(Chưa có dữ liệu học vấn trong hồ sơ.)*")
-
-            # Certifications & Languages
-            if certifications:
-                md_lines.append("\n## 📜 CHỨNG CHỈ (CERTIFICATIONS)")
-                for cert in certifications:
-                    cname = cert.get("name", "")
-                    corg = cert.get("issuer") or cert.get("issuing_organization") or ""
-                    org_str = f" — {corg}" if corg else ""
-                    md_lines.append(f"- {cname}{org_str}")
-
-            if languages:
-                md_lines.append("\n## 🌐 NGOẠI NGỮ (LANGUAGES)")
-                for lang in languages:
-                    lname = lang.get("language", "")
-                    lprof = lang.get("proficiency", "")
-                    prof_str = f": {lprof}" if lprof else ""
-                    md_lines.append(f"- **{lname}**{prof_str}")
-
-            final_markdown = "\n".join(md_lines)
-        else:
-            final_markdown = llm_markdown
-
-        clean_filename_name = re.sub(r'\W+', '_', user_name.strip())
-        clean_filename_role = re.sub(r'\W+', '_', target_role.strip())
-        doc_title = f"CV_{clean_filename_name}_{clean_filename_role}.md"
-
-        structured_data = {
-            "candidate_name": user_name,
-            "target_role": target_role,
-            "skills": merged_skills if 'merged_skills' in locals() else skills,
-            "has_natural_language_input": bool(natural_language_input),
-            "tailored_job_id": str(target_job_id) if target_job_id else None,
-        }
-
-        return CVDraftResponse(
-            title=doc_title,
-            markdown_content=final_markdown,
-            target_job_title=job.title if job else None,
-            target_company=job.company if job else None,
-            highlights=highlights,
-            structured_data=structured_data,
-        )
-

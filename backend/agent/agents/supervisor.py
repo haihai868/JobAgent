@@ -37,13 +37,13 @@ Available agents:
   - analysis       : Analyse job/profile fit, identify skill gaps, compare jobs, or generate ATS-compliant CV drafts (from profile and/or natural language description).
   - write_db_agent : Perform DB write operations (update profile, save/unsave a job) or view profile/saved jobs.
   - clarify        : Ask the user for missing information before proceeding.
-  - FINISH         : General conversational responses, greetings, capability discovery, out-of-domain queries, or when the task is fully complete.
+  - FINISH         : General conversational responses, greetings, capability discovery, general career/CV/interview advice (no DB/tool action needed), out-of-domain queries, or when the task is fully complete.
 
 Rules:
-  1. Choose ``FINISH`` for greetings (e.g. "hi", "hello"), capability questions (e.g. "what can you do?"), or out-of-domain requests (e.g. general chit-chat, poetry, cooking, unrelated topics). The responder will handle these directly.
+  1. Choose ``FINISH`` for greetings (e.g. "hi", "hello"), capability questions (e.g. "what can you do?"), general career/CV/ATS/interview advice that does not inspect user data or generate a concrete CV draft (e.g. "làm sao để có 1 CV tốt?", "ATS là gì?", "cách trả lời phỏng vấn STAR"), or out-of-domain requests (e.g. general chit-chat, poetry, cooking, unrelated topics). The responder will handle these directly.
   2. Choose ``write_db_agent`` whenever the user wants to view or update their profile, or view, save, or remove saved jobs. If the user refers to a job relatively (e.g. "save job 2", "lưu job đầu tiên"), route to ``write_db_agent``.
   3. Choose ``job_search`` for searching jobs (by criteria or profile), refining or paginating searches, resetting filters, or viewing/explaining details of a specific job (including relative references like "job 1", "first job").
-  4. Choose ``analysis`` for match scoring, gap analysis, job comparison, or CV draft generation (from candidate profile or natural language).
+  4. Choose ``analysis`` ONLY when the user wants concrete evaluation or generation backed by data: match scoring, gap analysis, job comparison, profile evaluation, or actually generating/tailoring a CV draft (from candidate profile or natural language). Do NOT route general "how to write a good CV" advice questions to ``analysis``.
   5. Choose ``clarify`` only when critical information is missing and cannot be inferred; list the missing fields in ``missing_fields``.
   6. Choose ``FINISH`` once the requested action is complete and the agent has responded.
   7. After 6 hops, always route to FINISH to avoid infinite loops.

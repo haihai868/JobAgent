@@ -157,6 +157,44 @@ class CVDraftRequest(BaseModel):
     language: Optional[str] = Field("vi", description="Language for generated CV: 'vi' or 'en'")
 
 
+class ATSComplianceBreakdown(BaseModel):
+    structure_score: int = Field(..., ge=0, le=30, description="Điểm cấu trúc & parser-safe (tối đa 30)")
+    keyword_coverage_score: int = Field(..., ge=0, le=40, description="Điểm phủ từ khóa hợp lệ (tối đa 40)")
+    star_action_score: int = Field(..., ge=0, le=20, description="Điểm mô tả XYZ/STAR & Action Verb (tối đa 20)")
+    zero_hallucination_score: int = Field(..., ge=0, le=10, description="Điểm trung thực không bịa đặt (tối đa 10)")
+
+
+class ATSComplianceReport(BaseModel):
+    overall_ats_score: int = Field(..., ge=0, le=100, description="Tổng điểm chuẩn ATS (0-100)")
+    keyword_coverage_pct: float = Field(..., ge=0.0, le=100.0, description="Tỷ lệ % từ khóa JD hợp lệ đã xuất hiện trong CV")
+    matched_keywords_count: int = Field(default=0, ge=0)
+    total_jd_keywords_count: int = Field(default=0, ge=0)
+    format_safety_passed: bool = Field(default=True, description="True nếu 0 emoji header, 0 bảng đa cột, đúng chuẩn Section Header")
+    zero_hallucination_passed: bool = Field(default=True, description="True nếu không có kỹ năng/dự án ngoài Profile + NL")
+    emoji_count_in_headers: int = Field(default=0, ge=0)
+    table_detected: bool = Field(default=False)
+    violations: List[str] = Field(default_factory=list, description="Danh sách lỗi ATS hoặc cảnh báo cần sửa")
+    breakdown: ATSComplianceBreakdown
+
+
+class StructuredCVExperienceRewrite(BaseModel):
+    anchor_index: int = Field(..., ge=0, description="Chỉ số phần tử gốc trong profile.experiences")
+    bullets: List[str] = Field(default_factory=list, description="2-4 gạch đầu dòng theo công thức XYZ/STAR, dùng [X]% nếu thiếu số liệu")
+
+
+class StructuredCVProjectRewrite(BaseModel):
+    anchor_index: int = Field(..., ge=0, description="Chỉ số phần tử gốc trong profile.projects")
+    bullets: List[str] = Field(default_factory=list, description="2-3 gạch đầu dòng theo công thức XYZ/STAR, không bịa công nghệ ngoài dự án/hồ sơ")
+
+
+class StructuredCVDraft(BaseModel):
+    """Schema dùng cho LLM with_structured_output ở Tầng 2 của generate_cv_draft."""
+    professional_summary: str = Field(..., description="Đoạn tóm tắt 2-4 câu bám sát kinh nghiệm/kỹ năng có thật")
+    rewritten_experiences: List[StructuredCVExperienceRewrite] = Field(default_factory=list)
+    rewritten_projects: List[StructuredCVProjectRewrite] = Field(default_factory=list)
+    tailoring_highlights: List[str] = Field(default_factory=list)
+
+
 class CVDraftResponse(BaseModel):
     title: str
     markdown_content: str
@@ -164,4 +202,11 @@ class CVDraftResponse(BaseModel):
     target_company: Optional[str] = None
     highlights: List[str]
     structured_data: Optional[Dict[str, Any]] = None
+    ats_compliance_report: Optional[ATSComplianceReport] = None
+    missing_keywords_warnings: List[str] = Field(default_factory=list)
+    transferable_skills: List[str] = Field(default_factory=list)
+    analysis_tier: str = Field(
+        default="hybrid_deterministic",
+        description="'hybrid_llm' hoặc 'hybrid_deterministic'",
+    )
 

@@ -1,9 +1,11 @@
+import logging
 import os
 from pathlib import Path
 from typing import Any, List
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+logger = logging.getLogger(__name__)
 _BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 _WEAK_SECRET_KEYS = {"", "secret-key", "secret", "changeme", "dev-secret", "replace-me"}
 
@@ -28,14 +30,20 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_security_settings(self) -> "Settings":
-        """Fail fast if a weak/default SECRET_KEY is used outside automated tests."""
+        """Fail fast on weak SECRET_KEY in production; warn only in development."""
         testing_flag = (os.getenv("TESTING") if "TESTING" in os.environ else self.TESTING).strip()
+        env_name = (self.ENVIRONMENT or "development").strip().lower()
         if testing_flag != "1":
             secret = (self.SECRET_KEY or "").strip()
             if secret.lower() in _WEAK_SECRET_KEYS or len(secret) < 32:
-                raise ValueError(
-                    "Insecure SECRET_KEY is forbidden when TESTING != '1'. "
-                    "Set a strong random SECRET_KEY (>= 32 characters) in backend/.env."
+                if env_name in {"production", "prod"}:
+                    raise ValueError(
+                        "Insecure SECRET_KEY is forbidden in production. "
+                        "Set a strong random SECRET_KEY (>= 32 characters) in backend/.env."
+                    )
+                logger.warning(
+                    "Using a weak/short SECRET_KEY in %s mode. Set a strong random key (>= 32 chars) before production.",
+                    env_name,
                 )
         return self
 

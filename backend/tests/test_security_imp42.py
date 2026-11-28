@@ -12,17 +12,23 @@ from app.models.user import User
 
 
 def test_weak_secret_key_fails_fast_outside_testing():
-    """Verify weak or short SECRET_KEY raises ValidationError when TESTING != '1'."""
+    """Verify weak SECRET_KEY is allowed in development, but fails fast in production when TESTING != '1'."""
     with patch.dict(os.environ, {"TESTING": "0"}):
+        # Allowed in development mode for local convenience
+        dev_settings = Settings(_env_file=None, SECRET_KEY="secret-key", ENVIRONMENT="development", TESTING="0")
+        assert dev_settings.SECRET_KEY == "secret-key"
+
+        # Still strictly forbidden in production mode
         with pytest.raises(ValidationError):
-            Settings(_env_file=None, SECRET_KEY="secret-key", TESTING="0")
+            Settings(_env_file=None, SECRET_KEY="secret-key", ENVIRONMENT="production", TESTING="0")
 
         with pytest.raises(ValidationError):
-            Settings(_env_file=None, SECRET_KEY="too-short-secret", TESTING="0")
+            Settings(_env_file=None, SECRET_KEY="too-short-secret", ENVIRONMENT="production", TESTING="0")
 
         strong_settings = Settings(
             _env_file=None,
             SECRET_KEY="s" * 40,
+            ENVIRONMENT="production",
             TESTING="0",
             CORS_ORIGINS="https://app.jobagent.vn, https://admin.jobagent.vn",
         )
