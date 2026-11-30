@@ -1,0 +1,263 @@
+[
+  {
+    "id": "CVE-01",
+    "language": "vi",
+    "layout_type": "standard_pdf_text",
+    "seniority": "senior",
+    "raw_cv_text": "NGUYEN MINH TUAN - Senior Backend Engineer\nEmail: tuan.demo@example.com | Hà Nội\nTÓM TẮT: 4 năm kinh nghiệm phát triển microservices bằng Python, FastAPI, PostgreSQL, Redis, Docker và Kubernetes.\nKỸ NĂNG: Python, FastAPI, Django, PostgreSQL, Redis, Docker, K8s, AWS, Git, CI/CD.\nKINH NGHIỆM:\n03/2023 - Hiện tại | Senior Backend Engineer | FinTech VN\n- Xây dựng hệ thống thanh toán chịu tải cao bằng FastAPI và PostgreSQL.\n01/2021 - 02/2023 | Backend Developer | Digital Studio\n- Phát triển REST API bằng Django và Docker.\nHỌC VẤN:\n2017 - 2021 | Đại học Bách Khoa Hà Nội | Khoa học máy tính | Bằng Kỹ sư (GPA 3.65)\nCHỨNG CHỈ:\n- AWS Certified Developer - Associate (Amazon Web Services)",
+    "golden_skills": ["python", "fastapi", "django", "postgresql", "redis", "docker", "kubernetes", "aws", "git", "ci_cd"],
+    "golden_experiences": [
+      {"title": "Senior Backend Engineer", "company": "FinTech VN", "start_date": "03/2023", "end_date": "Hiện tại"},
+      {"title": "Backend Developer", "company": "Digital Studio", "start_date": "01/2021", "end_date": "02/2023"}
+    ],
+    "golden_educations": [
+      {"school": "Đại học Bách Khoa Hà Nội", "major": "Khoa học máy tính", "degree": "Kỹ sư"}
+    ],
+    "golden_certifications": [
+      {"name": "AWS Certified Developer - Associate", "issuer": "Amazon Web Services"}
+    ],
+    "_human_review": {
+      "status": "NEEDS_REVIEW",
+      "fields_to_edit": ["raw_cv_text", "golden_skills"],
+      "notes": "Mẫu khởi đầu tiếng Việt chuẩn (đã điền sẵn nhãn mẫu); có thể thay bằng CV thật đã ẩn danh."
+    }
+  },
+  {
+    "id": "CVE-02",
+    "language": "en",
+    "layout_type": "standard_pdf_text",
+    "seniority": "mid",
+    "raw_cv_text": "LE HOANG NAM\nFullstack Software Engineer | Ho Chi Minh City, Vietnam\nSUMMARY: 3 years building SaaS web apps with TypeScript, React, Next.js, Node.js, and PostgreSQL.\nTECHNICAL SKILLS: TypeScript, JavaScript, ReactJS, Next.js 14, NodeJS, Express, PostgreSQL, Docker, GitHub Actions.\nEXPERIENCE:\nMay 2022 - Present | Fullstack Engineer | Nova SaaS Labs\n- Built multi-tenant web dashboard using React, TypeScript, and Node.js.\nEDUCATION:\n2018 - 2022 | Ho Chi Minh City University of Technology | Software Engineering | B.Eng",
+    "golden_skills": ["typescript", "javascript", "react", "nextjs", "nodejs", "express", "postgresql", "docker", "github_actions"],
+    "golden_experiences": [
+      {"title": "Fullstack Engineer", "company": "Nova SaaS Labs", "start_date": "May 2022", "end_date": "Present"}
+    ],
+    "golden_educations": [
+      {"school": "Ho Chi Minh City University of Technology", "major": "Software Engineering", "degree": "B.Eng"}
+    ],
+    "golden_certifications": [],
+    "_human_review": {
+      "status": "NEEDS_REVIEW",
+      "fields_to_edit": ["raw_cv_text", "golden_skills"],
+      "notes": "Kiểm tra map alias ReactJS -> react, Next.js 14 -> nextjs, NodeJS -> nodejs."
+    }
+  },
+  {
+    "id": "CVE-03",
+    "language": "bilingual",
+    "layout_type": "two_column_pdf_interleaved",
+    "seniority": "junior",
+    "raw_cv_text": "TRAN THI LAN          SKILLS\nJunior Python Dev     Python, MySQL\n                      JavaScript, Git\nEXPERIENCE            REST API\n02/2025 - Present     EDUCATION\nStartWeb Agency       VNU-UET (2020-2024)\nXây dựng API quản lý  Information Technology\nnội dung với Python   GPA: 3.3/4.0\nvà MySQL.             TOEIC 680",
+    "golden_skills": ["python", "mysql", "javascript", "git", "rest_api"],
+    "golden_experiences": [
+      {"title": "Junior Python Dev", "company": "StartWeb Agency", "start_date": "02/2025", "end_date": "Present"}
+    ],
+    "golden_educations": [
+      {"school": "VNU-UET", "major": "Information Technology", "degree": null}
+    ],
+    "golden_certifications": [],
+    "_human_review": {
+      "status": "NEEDS_REVIEW",
+      "fields_to_edit": ["raw_cv_text", "golden_experiences"],
+      "notes": "Mô phỏng PDF 2 cột bị trộn dòng khi pypdf trích xuất; rất nên thay bằng text bóc từ 1 file PDF 2 cột thật."
+    }
+  },
+  {
+    "id": "CVE-04",
+    "language": "vi",
+    "layout_type": "docx_table_extracted",
+    "seniority": "mid",
+    "raw_cv_text": "HỌ VÀ TÊN | PHẠM QUỐC HUY\nVỊ TRÍ | Java Backend Developer\nKỸ NĂNG CHÍNH | Java | Spring Boot | Apache Kafka | Oracle SQL | Docker\nKINH NGHIỆM | 01/2024 - Hiện tại | Enterprise Bank Tech | Java Developer | Phát triển dịch vụ giao dịch ngân hàng với Spring Boot và Kafka.\nHỌC VẤN | 2019 - 2023 | Học viện Công nghệ Bưu chính Viễn thông | Công nghệ thông tin",
+    "golden_skills": ["java", "spring_boot", "kafka", "sql", "docker"],
+    "golden_experiences": [
+      {"title": "Java Developer", "company": "Enterprise Bank Tech", "start_date": "01/2024", "end_date": "Hiện tại"}
+    ],
+    "golden_educations": [
+      {"school": "Học viện Công nghệ Bưu chính Viễn thông", "major": "Công nghệ thông tin", "degree": null}
+    ],
+    "golden_certifications": [],
+    "_human_review": {
+      "status": "NEEDS_REVIEW",
+      "fields_to_edit": ["raw_cv_text"],
+      "notes": "Mô phỏng văn bản đọc từ bảng DOCX (DocxParser tables - IMP-46)."
+    }
+  },
+  {
+    "id": "CVE-05",
+    "language": "en",
+    "layout_type": "standard_pdf_text",
+    "seniority": "intern",
+    "raw_cv_text": "DO MINH KHOA\nAI / Machine Learning Intern\nSkills: Python, PyTorch, LangChain, RAG, SQL, Linux.\nProjects:\n- Document Q&A Chatbot (2025): Built RAG pipeline with LangChain and FAISS.\nEducation:\n2022 - 2026 (Expected) | University of Information Technology (UIT) | Data Science",
+    "golden_skills": ["python", "pytorch", "langchain", "rag", "sql", "linux"],
+    "golden_experiences": [],
+    "golden_educations": [
+      {"school": "University of Information Technology (UIT)", "major": "Data Science", "degree": null}
+    ],
+    "golden_certifications": [],
+    "_human_review": {
+      "status": "NEEDS_REVIEW",
+      "fields_to_edit": ["raw_cv_text", "golden_skills"],
+      "notes": "Kiểm tra CV Intern không có kinh nghiệm công ty (golden_experiences=[]) -> LLM không được bịa kinh nghiệm."
+    }
+  },
+  {
+    "id": "CVE-06",
+    "language": "vi",
+    "layout_type": "standard_pdf_text",
+    "seniority": "junior",
+    "raw_cv_text": "__TODO_HUMAN__ Dán văn bản CV tiếng Việt thật đã ẩn danh (Fresher/Junior Backend) vào đây.",
+    "golden_skills": null,
+    "golden_experiences": null,
+    "golden_educations": null,
+    "golden_certifications": null,
+    "_human_review": {
+      "status": "NEEDS_HUMAN_LABEL",
+      "fields_to_edit": ["raw_cv_text", "golden_skills", "golden_experiences", "golden_educations", "golden_certifications"],
+      "notes": "Slot CV thật tiếng Việt #1 (Fresher/Junior Backend)."
+    }
+  },
+  {
+    "id": "CVE-07",
+    "language": "vi",
+    "layout_type": "standard_pdf_text",
+    "seniority": "mid",
+    "raw_cv_text": "__TODO_HUMAN__ Dán văn bản CV tiếng Việt thật đã ẩn danh (Mid Frontend/Fullstack) vào đây.",
+    "golden_skills": null,
+    "golden_experiences": null,
+    "golden_educations": null,
+    "golden_certifications": null,
+    "_human_review": {
+      "status": "NEEDS_HUMAN_LABEL",
+      "fields_to_edit": ["raw_cv_text", "golden_skills", "golden_experiences", "golden_educations", "golden_certifications"],
+      "notes": "Slot CV thật tiếng Việt #2 (Mid Frontend/Fullstack)."
+    }
+  },
+  {
+    "id": "CVE-08",
+    "language": "vi",
+    "layout_type": "standard_pdf_text",
+    "seniority": "senior",
+    "raw_cv_text": "__TODO_HUMAN__ Dán văn bản CV tiếng Việt thật đã ẩn danh (Senior DevOps/Cloud) vào đây.",
+    "golden_skills": null,
+    "golden_experiences": null,
+    "golden_educations": null,
+    "golden_certifications": null,
+    "_human_review": {
+      "status": "NEEDS_HUMAN_LABEL",
+      "fields_to_edit": ["raw_cv_text", "golden_skills", "golden_experiences", "golden_educations", "golden_certifications"],
+      "notes": "Slot CV thật tiếng Việt #3 (Senior DevOps/Cloud)."
+    }
+  },
+  {
+    "id": "CVE-09",
+    "language": "en",
+    "layout_type": "standard_pdf_text",
+    "seniority": "junior",
+    "raw_cv_text": "__TODO_HUMAN__ Paste anonymized English CV text (Junior Data/ML Engineer) here.",
+    "golden_skills": null,
+    "golden_experiences": null,
+    "golden_educations": null,
+    "golden_certifications": null,
+    "_human_review": {
+      "status": "NEEDS_HUMAN_LABEL",
+      "fields_to_edit": ["raw_cv_text", "golden_skills", "golden_experiences", "golden_educations", "golden_certifications"],
+      "notes": "Slot CV tiếng Anh #1 (Junior Data/ML)."
+    }
+  },
+  {
+    "id": "CVE-10",
+    "language": "en",
+    "layout_type": "standard_pdf_text",
+    "seniority": "mid",
+    "raw_cv_text": "__TODO_HUMAN__ Paste anonymized English CV text (Mid Golang/Node.js Backend) here.",
+    "golden_skills": null,
+    "golden_experiences": null,
+    "golden_educations": null,
+    "golden_certifications": null,
+    "_human_review": {
+      "status": "NEEDS_HUMAN_LABEL",
+      "fields_to_edit": ["raw_cv_text", "golden_skills", "golden_experiences", "golden_educations", "golden_certifications"],
+      "notes": "Slot CV tiếng Anh #2 (Mid Backend)."
+    }
+  },
+  {
+    "id": "CVE-11",
+    "language": "en",
+    "layout_type": "standard_pdf_text",
+    "seniority": "senior",
+    "raw_cv_text": "__TODO_HUMAN__ Paste anonymized English CV text (Senior AI/LLM Engineer) here.",
+    "golden_skills": null,
+    "golden_experiences": null,
+    "golden_educations": null,
+    "golden_certifications": null,
+    "_human_review": {
+      "status": "NEEDS_HUMAN_LABEL",
+      "fields_to_edit": ["raw_cv_text", "golden_skills", "golden_experiences", "golden_educations", "golden_certifications"],
+      "notes": "Slot CV tiếng Anh #3 (Senior AI/LLM)."
+    }
+  },
+  {
+    "id": "CVE-12",
+    "language": "bilingual",
+    "layout_type": "standard_pdf_text",
+    "seniority": "mid",
+    "raw_cv_text": "__TODO_HUMAN__ Dán văn bản CV song ngữ Anh-Việt thật đã ẩn danh vào đây.",
+    "golden_skills": null,
+    "golden_experiences": null,
+    "golden_educations": null,
+    "golden_certifications": null,
+    "_human_review": {
+      "status": "NEEDS_HUMAN_LABEL",
+      "fields_to_edit": ["raw_cv_text", "golden_skills", "golden_experiences", "golden_educations", "golden_certifications"],
+      "notes": "Slot CV song ngữ #2 (EN/VI mixed)."
+    }
+  },
+  {
+    "id": "CVE-13",
+    "language": "en",
+    "layout_type": "two_column_pdf_interleaved",
+    "seniority": "mid",
+    "raw_cv_text": "__TODO_HUMAN__ Paste raw text extracted from a real 2-column PDF resume here.",
+    "golden_skills": null,
+    "golden_experiences": null,
+    "golden_educations": null,
+    "golden_certifications": null,
+    "_human_review": {
+      "status": "NEEDS_HUMAN_LABEL",
+      "fields_to_edit": ["raw_cv_text", "golden_skills", "golden_experiences", "golden_educations", "golden_certifications"],
+      "notes": "Slot PDF 2 cột thật #2."
+    }
+  },
+  {
+    "id": "CVE-14",
+    "language": "vi",
+    "layout_type": "docx_table_extracted",
+    "seniority": "intern",
+    "raw_cv_text": "__TODO_HUMAN__ Dán text bóc từ file DOCX dùng bảng biểu (QA Automation / Tester) vào đây.",
+    "golden_skills": null,
+    "golden_experiences": null,
+    "golden_educations": null,
+    "golden_certifications": null,
+    "_human_review": {
+      "status": "NEEDS_HUMAN_LABEL",
+      "fields_to_edit": ["raw_cv_text", "golden_skills", "golden_experiences", "golden_educations", "golden_certifications"],
+      "notes": "Slot DOCX dạng bảng #2."
+    }
+  },
+  {
+    "id": "CVE-15",
+    "language": "vi",
+    "layout_type": "noisy_edge_case",
+    "seniority": "intern",
+    "raw_cv_text": "__TODO_HUMAN__ Dán CV trái ngành hoặc rất ngắn (ít kinh nghiệm, định dạng ngày tháng lộn xộn) để test chống bịa đặt.",
+    "golden_skills": null,
+    "golden_experiences": null,
+    "golden_educations": null,
+    "golden_certifications": null,
+    "_human_review": {
+      "status": "NEEDS_HUMAN_LABEL",
+      "fields_to_edit": ["raw_cv_text", "golden_skills", "golden_experiences", "golden_educations", "golden_certifications"],
+      "notes": "Slot edge case CV trái ngành / ít thông tin."
+    }
+  }
+]

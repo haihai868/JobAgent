@@ -1,0 +1,7 @@
+# Evaluation & Benchmark Dependencies for Live LLM Evals (IMP-33A..IMP-33D)
+# Install into backend/venv without bloating core runtime requirements.txt:
+#   backend\venv\Scripts\pip.exe install -r backend/requirements-eval.txt
+-r requirements.txt
+ragas>=0.4.4,<0.5.0
+datasets>=5.2.0,<6.0.0
+

@@ -95,8 +95,8 @@ class Settings(BaseSettings):
     LIGHTCAST_API_BASE_URL: str = "https://emsiservices.com/skills/versions/latest"
 
     # LLM Provider Configuration (gemini, openai, openrouter, anthropic, groq, mistral, 9router, mock)
-    LLM_PROVIDER: str = "gemini"
-    LLM_MODEL: str = ""
+    LLM_PROVIDER: str = "9router"
+    LLM_MODEL: str = "gemini/gemini-3-flash-preview"
     LLM_TEMPERATURE: float = 0.1
     LLM_TIMEOUT: int = 60
     LLM_MAX_RETRIES: int = 3

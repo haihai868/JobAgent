@@ -1,0 +1,37 @@
+{
+  "golang hanoi": [
+    {
+      "url": "https://topdev.vn/detail-jobs/golang-microservices-engineer-fincloud-20901?utm_source=tavily",
+      "title": "Golang Microservices Engineer - FinCloud Vietnam | TopDev",
+      "content": "FinCloud Vietnam is hiring a Golang Microservices Engineer in Hanoi. Work with Go, gRPC, PostgreSQL, Redis, Docker, and Kubernetes.",
+      "raw_content": "<h1>Golang Microservices Engineer - FinCloud Vietnam</h1><p>Location: Hanoi, Vietnam. Employment: Full-time.</p><p>Requirements: 2+ years with Go (Golang), gRPC, PostgreSQL, Redis, Docker, and Kubernetes.</p><hr/><h3>Việc làm tương tự</h3><ul><li>Senior PHP Magento Developer - PHP, Laravel, Magento</li></ul>"
+    },
+    {
+      "url": "https://itviec.com/it-jobs/backend-golang-developer-skytech-4512",
+      "title": "Backend Golang Developer - SkyTech Hanoi | ITViec",
+      "content": "SkyTech Hanoi seeks a Backend Golang Developer proficient in Golang, RESTful API, PostgreSQL, and Kafka.",
+      "raw_content": "<h1>Backend Golang Developer - SkyTech</h1><p>Location: Hanoi. Required: Golang, PostgreSQL, Kafka, Docker, Git.</p>"
+    },
+    {
+      "url": "https://itviec.com/it-jobs/golang",
+      "title": "Tuyển dụng 120+ việc làm Golang mới nhất",
+      "content": "Danh sách tổng hợp các công việc Golang tại Việt Nam.",
+      "raw_content": "Danh sách việc làm Golang tổng hợp."
+    }
+  ],
+  "ai engineer remote": [
+    {
+      "url": "https://itviec.com/it-jobs/ai-agent-engineer-veritas-ai-8821?ref=tavily",
+      "title": "AI Agent & LLM Engineer - Veritas AI | ITViec",
+      "content": "Remote position for AI Agent Engineer building LangGraph multi-agent workflows, RAG systems, FastAPI backends, and Python services.",
+      "raw_content": "<h1>AI Agent & LLM Engineer - Veritas AI</h1><p>Location: Remote (Vietnam). Full-time.</p><p>Tech stack: Python, LangGraph, LangChain, RAG, FastAPI, PostgreSQL, Docker.</p><hr/><h3>Similar Jobs</h3><ul><li>Ruby on Rails Engineer - Ruby, Rails</li></ul>"
+    },
+    {
+      "url": "https://topdev.vn/detail-jobs/machine-learning-llm-developer-neuronlabs-3310",
+      "title": "Machine Learning & LLM Developer - NeuronLabs",
+      "content": "Remote ML/LLM Developer working with PyTorch, Python, LangChain, Vector Databases, and Docker.",
+      "raw_content": "<h1>Machine Learning & LLM Developer - NeuronLabs</h1><p>Remote role. Required: Python, PyTorch, LangChain, Docker.</p>"
+    }
+  ]
+}
+

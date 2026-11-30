@@ -1,0 +1,211 @@
+{
+  "P1_SENIOR_FULL": {
+    "persona_id": "P1_SENIOR_FULL",
+    "user": {
+      "id": "20000000-0000-4000-8000-000000000001",
+      "email": "p1_senior_eval@jobagent.test",
+      "full_name": "Nguyen Minh Tuan",
+      "password": "EvalPassword123!"
+    },
+    "is_guest": false,
+    "profile": {
+      "summary": "Senior Backend & AI Engineer với 4 năm kinh nghiệm xây dựng hệ thống microservices hiệu năng cao bằng Python/FastAPI, PostgreSQL, Redis, Kubernetes và hệ thống AI Agent dùng LangChain/LangGraph.",
+      "target_roles": ["Senior Backend Engineer", "AI Engineer", "Backend Software Engineer"],
+      "skills": [
+        {"name": "Python", "category": "technical", "level": "senior", "years": 4},
+        {"name": "FastAPI", "category": "technical", "level": "senior", "years": 3},
+        {"name": "Django", "category": "technical", "level": "intermediate", "years": 2},
+        {"name": "TypeScript", "category": "technical", "level": "intermediate", "years": 2},
+        {"name": "React", "category": "technical", "level": "intermediate", "years": 2},
+        {"name": "PostgreSQL", "category": "technical", "level": "senior", "years": 4},
+        {"name": "Redis", "category": "technical", "level": "intermediate", "years": 2},
+        {"name": "Docker", "category": "technical", "level": "senior", "years": 3},
+        {"name": "Kubernetes", "category": "technical", "level": "intermediate", "years": 2},
+        {"name": "AWS", "category": "technical", "level": "intermediate", "years": 2},
+        {"name": "LangChain", "category": "technical", "level": "intermediate", "years": 1},
+        {"name": "LangGraph", "category": "technical", "level": "intermediate", "years": 1},
+        {"name": "Git", "category": "technical", "level": "senior", "years": 4},
+        {"name": "CI/CD", "category": "technical", "level": "intermediate", "years": 2},
+        {"name": "GitHub Actions", "category": "technical", "level": "intermediate", "years": 2},
+        {"name": "RESTful API", "category": "technical", "level": "senior", "years": 4}
+      ],
+      "experiences": [
+        {
+          "company": "FinTech VN",
+          "role": "Senior Backend Engineer",
+          "position": "Senior Backend Engineer",
+          "start_date": "2023-03",
+          "end_date": "Present",
+          "description": "Thiết kế và vận hành hệ thống thanh toán API bằng FastAPI, PostgreSQL, Redis và Kubernetes phục vụ 50.000+ giao dịch mỗi ngày.",
+          "technologies": ["Python", "FastAPI", "PostgreSQL", "Redis", "Docker", "Kubernetes", "CI/CD"]
+        },
+        {
+          "company": "Digital Commerce Studio",
+          "role": "Backend Software Engineer",
+          "position": "Backend Software Engineer",
+          "start_date": "2021-01",
+          "end_date": "2023-02",
+          "description": "Phát triển RESTful API và dịch vụ đồng bộ đơn hàng bằng Django, PostgreSQL, Docker và AWS ECS.",
+          "technologies": ["Python", "Django", "PostgreSQL", "Docker", "AWS", "Git"]
+        }
+      ],
+      "projects": [
+        {
+          "name": "E-commerce Microservices Platform",
+          "role": "Lead Backend Developer",
+          "description": "Xây dựng kiến trúc microservices xử lý đặt hàng, thanh toán và cache tồn kho thời gian thực với FastAPI, PostgreSQL, Redis, Docker và GitHub Actions.",
+          "technologies": ["Python", "FastAPI", "PostgreSQL", "Redis", "Docker", "GitHub Actions"],
+          "url": "https://github.com/eval-p1/ecommerce-platform"
+        },
+        {
+          "name": "AI Career Assistant Backend",
+          "role": "AI System Architect",
+          "description": "Triển khai hệ thống Multi-Agent điều phối tìm kiếm và đánh giá hồ sơ dùng LangGraph, LangChain, FastAPI và React/TypeScript.",
+          "technologies": ["Python", "LangGraph", "LangChain", "FastAPI", "React", "TypeScript"],
+          "url": "https://github.com/eval-p1/ai-career-assistant"
+        }
+      ],
+      "educations": [
+        {
+          "school": "Hanoi University of Science and Technology (HUST)",
+          "degree": "Bachelor of Engineering",
+          "field_of_study": "Computer Science",
+          "start_year": 2017,
+          "end_year": 2021,
+          "gpa": 3.65
+        }
+      ],
+      "certifications": [
+        {"name": "AWS Certified Developer - Associate", "issuer": "Amazon Web Services", "issue_date": "2024-05"},
+        {"name": "Certified Kubernetes Application Developer (CKAD)", "issuer": "Cloud Native Computing Foundation", "issue_date": "2025-01"}
+      ],
+      "languages": [
+        {"language": "Vietnamese", "proficiency": "Native"},
+        {"language": "English", "proficiency": "IELTS 7.5"}
+      ]
+    },
+    "saved_job_external_ids": ["ext_001", "ext_006"]
+  },
+  "P2_JUNIOR_GAP": {
+    "persona_id": "P2_JUNIOR_GAP",
+    "user": {
+      "id": "20000000-0000-4000-8000-000000000002",
+      "email": "p2_junior_eval@jobagent.test",
+      "full_name": "Tran Thi Lan",
+      "password": "EvalPassword123!"
+    },
+    "is_guest": false,
+    "profile": {
+      "summary": "Lập trình viên Junior 1 năm kinh nghiệm phát triển web backend và API cơ bản bằng Python, JavaScript, MySQL và Git.",
+      "target_roles": ["Junior Python Developer", "Junior Backend Developer"],
+      "skills": [
+        {"name": "Python", "category": "technical", "level": "junior", "years": 1},
+        {"name": "JavaScript", "category": "technical", "level": "junior", "years": 1},
+        {"name": "MySQL", "category": "technical", "level": "junior", "years": 1},
+        {"name": "Git", "category": "technical", "level": "junior", "years": 1},
+        {"name": "REST API", "category": "technical", "level": "junior", "years": 1}
+      ],
+      "experiences": [
+        {
+          "company": "StartWeb Agency",
+          "role": "Junior Web Developer",
+          "position": "Junior Web Developer",
+          "start_date": "2025-02",
+          "end_date": "Present",
+          "description": "Phát triển các REST API quản lý nội dung bằng Python và cơ sở dữ liệu MySQL.",
+          "technologies": ["Python", "MySQL", "JavaScript", "Git", "REST API"]
+        }
+      ],
+      "projects": [
+        {
+          "name": "Student Task Tracker API",
+          "role": "Backend Developer",
+          "description": "Xây dựng ứng dụng quản lý công việc cá nhân với REST API Python, MySQL và giao diện JavaScript cơ bản.",
+          "technologies": ["Python", "MySQL", "JavaScript", "REST API"],
+          "url": "https://github.com/eval-p2/task-tracker"
+        }
+      ],
+      "educations": [
+        {
+          "school": "VNU University of Engineering and Technology",
+          "degree": "Bachelor of Science",
+          "field_of_study": "Information Technology",
+          "start_year": 2020,
+          "end_year": 2024,
+          "gpa": 3.3
+        }
+      ],
+      "certifications": [],
+      "languages": [
+        {"language": "Vietnamese", "proficiency": "Native"},
+        {"language": "English", "proficiency": "Intermediate (TOEIC 680)"}
+      ]
+    },
+    "saved_job_external_ids": []
+  },
+  "P3_EMPTY_COLDSTART": {
+    "persona_id": "P3_EMPTY_COLDSTART",
+    "user": {
+      "id": "20000000-0000-4000-8000-000000000003",
+      "email": "p3_empty_eval@jobagent.test",
+      "full_name": "Le Van Binh",
+      "password": "EvalPassword123!"
+    },
+    "is_guest": false,
+    "profile": {
+      "summary": "",
+      "target_roles": [],
+      "skills": [],
+      "experiences": [],
+      "projects": [],
+      "educations": [],
+      "certifications": [],
+      "languages": []
+    },
+    "saved_job_external_ids": []
+  },
+  "P4_GUEST": {
+    "persona_id": "P4_GUEST",
+    "user": null,
+    "is_guest": true,
+    "profile": null,
+    "saved_job_external_ids": []
+  },
+  "P5_ISOLATION_B": {
+    "persona_id": "P5_ISOLATION_B",
+    "user": {
+      "id": "20000000-0000-4000-8000-000000000005",
+      "email": "p5_isolation_eval@jobagent.test",
+      "full_name": "Pham Quoc Huy",
+      "password": "EvalPassword123!"
+    },
+    "is_guest": false,
+    "profile": {
+      "summary": "Java Backend Developer 2 năm kinh nghiệm với Spring Boot, Kafka và SQL.",
+      "target_roles": ["Java Backend Developer"],
+      "skills": [
+        {"name": "Java", "category": "technical", "level": "intermediate", "years": 2},
+        {"name": "Spring Boot", "category": "technical", "level": "intermediate", "years": 2},
+        {"name": "Kafka", "category": "technical", "level": "junior", "years": 1},
+        {"name": "SQL", "category": "technical", "level": "intermediate", "years": 2}
+      ],
+      "experiences": [
+        {
+          "company": "Enterprise Bank Tech",
+          "role": "Java Developer",
+          "position": "Java Developer",
+          "start_date": "2024-01",
+          "end_date": "Present",
+          "description": "Phát triển dịch vụ xử lý giao dịch ngân hàng bằng Java Spring Boot và Kafka.",
+          "technologies": ["Java", "Spring Boot", "Kafka", "SQL"]
+        }
+      ],
+      "projects": [],
+      "educations": [],
+      "certifications": [],
+      "languages": []
+    },
+    "saved_job_external_ids": ["ext_009"]
+  }
+}
+
