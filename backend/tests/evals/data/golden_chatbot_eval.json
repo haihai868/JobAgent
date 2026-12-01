@@ -6,7 +6,7 @@
     "execution_mode": "live_llm",
     "turns": [
       {
-        "user_query": "Tìm cho tôi các việc làm backend Python làm việc remote",
+        "user_query": "Tìm job backend Python làm việc remote đê",
         "active_job_id": null,
         "expected_route_sequence": ["supervisor", "job_search", "responder"],
         "is_multi_intent": false,
@@ -21,7 +21,7 @@
       }
     ],
     "_human_review": {
-      "status": "NEEDS_REVIEW",
+      "status": "APPROVED",
       "fields_to_edit": ["turns[0].user_query"],
       "notes": "Có thể đổi sang văn phong gõ ngắn tự nhiên, ví dụ: 'tìm job backend python remote giúp mình'."
     }
@@ -33,7 +33,7 @@
     "execution_mode": "live_llm",
     "turns": [
       {
-        "user_query": "Có vị trí Python FastAPI nào ở Hà Nội không?",
+        "user_query": "Có vị trí Python FastAPI nào ở HN không",
         "active_job_id": null,
         "expected_route_sequence": ["supervisor", "job_search", "responder"],
         "is_multi_intent": false,
@@ -48,7 +48,7 @@
       }
     ],
     "_human_review": {
-      "status": "NEEDS_REVIEW",
+      "status": "APPROVED",
       "fields_to_edit": ["turns[0].user_query"],
       "notes": "Thử biến thể viết tắt 'hn' hoặc 'fastapi hn' nếu muốn tăng độ khó."
     }

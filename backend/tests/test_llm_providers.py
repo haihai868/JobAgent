@@ -64,15 +64,29 @@ def test_is_llm_configured_groq_and_mistral():
 
 
 def test_9router_provider_initialization_defaults():
-    """Verify 9router initializes locally via ChatOpenAI without requiring an API key."""
+    """Verify 9router initializes locally via ChatOpenAI with gemini/gemini-3.5-flash-lite default."""
     with patch.dict(
         os.environ,
-        {"LLM_PROVIDER": "gemini", "LLM_MODEL": "gemini-2.5-flash", "NINEROUTER_MODEL": "", "NINEROUTER_API_KEY": ""},
+        {"LLM_PROVIDER": "gemini", "LLM_MODEL": "gemini-3.5-flash-lite", "NINEROUTER_MODEL": "", "NINEROUTER_API_KEY": ""},
     ):
         model = get_llm_model(provider="9router")
         assert model is not None
-        assert getattr(model, "model_name", None) == "kr/claude-sonnet-4.5"
+        assert getattr(model, "model_name", None) == "gemini/gemini-3.5-flash-lite"
         assert getattr(model, "openai_api_base", None) == "http://localhost:20128/v1"
+        assert getattr(model, "max_retries", None) == 1
+
+
+def test_gemini_default_model_and_timeout_retries():
+    """Verify gemini defaults to gemini-3.5-flash-lite with timeout=25 and max_retries=1."""
+    with patch.dict(
+        os.environ,
+        {"LLM_PROVIDER": "gemini", "LLM_MODEL": "", "GEMINI_API_KEY": "gemini_test123"},
+    ):
+        model = get_llm_model(provider="gemini")
+        assert model is not None
+        assert getattr(model, "model", None) == "gemini-3.5-flash-lite"
+        assert getattr(model, "timeout", None) == 25
+        assert getattr(model, "max_retries", None) == 1
 
 
 def test_9router_custom_model_base_url_and_key():
@@ -134,3 +148,23 @@ def test_is_llm_configured_9router():
         {"TESTING": "0", "LLM_PROVIDER": "9router", "NINEROUTER_BASE_URL": "", "NINEROUTER_API_KEY": "nr_key"},
     ):
         assert is_llm_configured() is True
+
+
+def test_9router_structured_output_defaults_to_function_calling():
+    """Verify 9router uses method='function_calling' by default so proxies do not ignore json_schema."""
+    from langchain_openai import ChatOpenAI
+    from pydantic import BaseModel
+
+    class _DummyRoute(BaseModel):
+        next: str
+        is_multi_intent: bool = False
+
+    router_llm = get_llm_model(provider="9router", model_name="gemini/gemini-3.5-flash-lite")
+    assert isinstance(router_llm, ChatOpenAI)
+
+    with patch.object(ChatOpenAI, "with_structured_output", return_value="mocked_runnable") as spy:
+        res = router_llm.with_structured_output(_DummyRoute)
+        assert res == "mocked_runnable"
+        spy.assert_called_once()
+        _, kwargs = spy.call_args
+        assert kwargs["method"] == "function_calling"

@@ -829,6 +829,65 @@ a:hover {
   color: var(--color-positive-text);
 }
 
+.salary-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.currency-toggle {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-bg-elevated);
+  border: 1px solid var(--color-border-strong);
+}
+
+.currency-toggle-btn {
+  padding: 2px 8px;
+  border: none;
+  border-radius: calc(var(--radius-sm) - 2px);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.currency-toggle-btn:hover {
+  color: var(--color-text-primary);
+}
+
+.currency-toggle-btn.active {
+  background-color: var(--color-brand-primary);
+  color: var(--color-on-primary);
+}
+
+.salary-range-inputs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+
+.salary-num-input {
+  width: 92px;
+  height: 28px;
+  padding: 2px 8px;
+  font-size: 12px;
+  border-radius: var(--radius-sm);
+}
+
+.salary-filter-error {
+  font-size: 11.5px;
+  color: var(--color-amber-text);
+  margin-top: 2px;
+}
+
 .job-list {
   display: flex;
   flex-direction: column;
@@ -836,15 +895,50 @@ a:hover {
 }
 
 .job-card {
+  position: relative;
+  overflow: hidden;
   padding: 16px 18px;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  transition: border-color 0.15s ease;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+}
+
+.job-card::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background-color: var(--color-brand-primary);
+  opacity: 0;
+  transform: scaleY(0.6);
+  transform-origin: center;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.job-card:hover {
+  border-color: var(--color-positive-border);
+  box-shadow: var(--shadow-md);
+  transform: translateY(-2px);
+}
+
+.job-card:hover::before,
+.job-card.selected::before {
+  opacity: 1;
+  transform: scaleY(1);
+}
+
+.job-card:hover .badge-index {
+  background-color: var(--color-positive-bg);
+  border-color: var(--color-positive-border);
+  color: var(--color-positive-text);
 }
 
 .job-card.selected {
   border-color: var(--color-brand-primary);
+  box-shadow: 0 0 0 1px var(--color-positive-border), var(--shadow-sm);
 }
 
 .job-card-top {
@@ -862,9 +956,23 @@ a:hover {
   font-weight: 600;
   color: var(--color-text-primary);
   cursor: pointer;
+  transition: color 0.15s ease;
 }
 
 .job-card-title:hover {
+  color: var(--color-brand-text);
+}
+
+.job-save-btn {
+  transition: transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.job-save-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.job-save-btn.btn-secondary:hover:not(:disabled) {
+  border-color: var(--color-positive-border);
   color: var(--color-brand-text);
 }
 
@@ -873,14 +981,38 @@ a:hover {
   color: var(--color-text-secondary);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   flex-wrap: wrap;
+}
+
+.job-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .job-skills-row {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.job-skill-badge {
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
+}
+
+.job-skill-badge:hover {
+  background-color: var(--color-bg-accent-subtle);
+  border-color: var(--color-positive-border);
+  color: var(--color-brand-text);
+  transform: translateY(-1px);
+}
+
+.job-skill-badge.matched-filter {
+  background-color: var(--color-positive-bg);
+  border-color: var(--color-positive-border);
+  color: var(--color-positive-text);
+  font-weight: 600;
 }
 
 .job-snippet {
@@ -894,7 +1026,196 @@ a:hover {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
-  padding-top: 2px;
+  padding-top: 10px;
+  margin-top: 2px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.job-action-btn {
+  height: 30px;
+  padding: 0 11px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  font-family: inherit;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.job-action-btn svg {
+  transition: transform 0.16s ease;
+}
+
+.job-action-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
+}
+
+.job-action-btn:hover svg {
+  transform: scale(1.08);
+}
+
+.job-action-btn:active {
+  transform: translateY(0);
+}
+
+.job-action-btn--detail {
+  background-color: var(--color-bg-elevated);
+  border-color: var(--color-border-subtle);
+  color: var(--color-text-primary);
+}
+
+.job-action-btn--detail:hover {
+  background-color: var(--color-bg-hover);
+  border-color: var(--color-border-strong);
+  color: var(--color-text-primary);
+}
+
+.job-action-btn--match {
+  background-color: var(--color-positive-bg);
+  border-color: var(--color-positive-border);
+  color: var(--color-positive-text);
+}
+
+.job-action-btn--match:hover {
+  background-color: var(--color-brand-primary);
+  border-color: var(--color-brand-primary);
+  color: var(--color-on-primary);
+}
+
+.job-action-btn--gap {
+  background-color: var(--color-amber-bg);
+  border-color: var(--color-amber-border);
+  color: var(--color-amber-text);
+}
+
+.job-action-btn--gap:hover {
+  background-color: var(--color-amber-hover-bg);
+  border-color: var(--color-amber-text);
+}
+
+.job-action-btn--cv {
+  background-color: var(--color-emerald-bg);
+  border-color: var(--color-emerald-border);
+  color: var(--color-emerald-text);
+}
+
+.job-action-btn--cv:hover {
+  background-color: var(--color-emerald-hover-bg);
+  border-color: var(--color-emerald-text);
+}
+
+.job-action-btn--danger {
+  background-color: transparent;
+  border-color: var(--color-border-subtle);
+  color: var(--color-text-muted);
+}
+
+.job-action-btn--danger:hover {
+  background-color: rgba(220, 38, 38, 0.08);
+  border-color: rgba(220, 38, 38, 0.35);
+  color: #dc2626;
+}
+
+[data-theme='dark'] .job-action-btn--danger:hover {
+  background-color: rgba(248, 113, 113, 0.12);
+  border-color: rgba(248, 113, 113, 0.38);
+  color: #f87171;
+}
+
+/* Quick Demo Persona Login Buttons inside AuthModal */
+.demo-personas-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.demo-personas-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+
+.demo-personas-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.demo-persona-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-subtle);
+  background-color: var(--color-bg-elevated);
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.demo-persona-btn:hover:not(:disabled) {
+  border-color: var(--color-positive-border);
+  background-color: var(--color-bg-accent-subtle);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
+}
+
+.demo-persona-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.demo-persona-role {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-brand-text);
+}
+
+.demo-persona-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.demo-persona-tags {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .job-card,
+  .job-card::before,
+  .job-save-btn,
+  .job-skill-badge,
+  .job-action-btn,
+  .job-action-btn svg {
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  }
+
+  .job-card:hover,
+  .job-save-btn:hover:not(:disabled),
+  .job-skill-badge:hover,
+  .job-action-btn:hover,
+  .job-action-btn:hover svg {
+    transform: none;
+  }
 }
 
 .two-col-layout {

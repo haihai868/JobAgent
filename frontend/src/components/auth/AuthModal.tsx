@@ -1,8 +1,47 @@
 import React, { useState } from 'react';
-import { X } from 'lucide-react';
+import { UserCheck, X } from 'lucide-react';
 import { authApi } from '../../services/api';
 import { ApiError } from '../../services/apiClient';
 import type { UserResponse } from '../../types/api';
+
+interface DemoPersona {
+  email: string;
+  password: string;
+  name: string;
+  role: string;
+  tags: string;
+}
+
+const DEMO_PERSONAS: DemoPersona[] = [
+  {
+    email: 'senior.backend@jobagent.demo',
+    password: 'DemoPass123!',
+    name: 'Nguyễn Minh Tuấn',
+    role: 'Senior Backend & AI',
+    tags: 'Python · FastAPI · LangGraph · K8s',
+  },
+  {
+    email: 'junior.python@jobagent.demo',
+    password: 'DemoPass123!',
+    name: 'Trần Thị Lan',
+    role: 'Junior Python (Gap)',
+    tags: 'Python · MySQL · JS · REST API',
+  },
+  {
+    email: 'frontend.react@jobagent.demo',
+    password: 'DemoPass123!',
+    name: 'Lê Hoàng Nam',
+    role: 'Frontend React / TS',
+    tags: 'TypeScript · React · Next.js · Tailwind',
+  },
+  {
+    email: 'ai.ml@jobagent.demo',
+    password: 'DemoPass123!',
+    name: 'Phạm Thu Hà',
+    role: 'AI / ML Engineer',
+    tags: 'Python · PyTorch · RAG · LangGraph',
+  },
+];
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -40,6 +79,26 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         err instanceof ApiError
           ? err.detail
           : 'Không thể kết nối máy chủ xác thực. Vui lòng thử lại.',
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDemoLogin = async (persona: DemoPersona) => {
+    setError(null);
+    setEmail(persona.email);
+    setPassword(persona.password);
+    setLoading(true);
+    try {
+      const user = await authApi.login(persona.email, persona.password);
+      onAuthenticated(user);
+      onClose();
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.detail
+          : 'Không thể đăng nhập tài khoản mẫu. Hãy kiểm tra backend đã khởi động.',
       );
     } finally {
       setLoading(false);
@@ -155,6 +214,31 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 : 'Đăng ký và bắt đầu'}
           </button>
         </form>
+
+        {mode === 'login' && (
+          <div className="demo-personas-section">
+            <div className="demo-personas-header">
+              <UserCheck size={13} />
+              <span>Đăng nhập nhanh tài khoản mẫu (có sẵn hồ sơ)</span>
+            </div>
+            <div className="demo-personas-grid">
+              {DEMO_PERSONAS.map((persona) => (
+                <button
+                  key={persona.email}
+                  type="button"
+                  className="demo-persona-btn"
+                  disabled={loading}
+                  onClick={() => void handleDemoLogin(persona)}
+                  title={`${persona.email} / ${persona.password}`}
+                >
+                  <span className="demo-persona-role">{persona.role}</span>
+                  <span className="demo-persona-name">{persona.name}</span>
+                  <span className="demo-persona-tags">{persona.tags}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div style={{ fontSize: 12, color: 'var(--color-text-muted)', textAlign: 'center' }}>
           Bạn vẫn có thể đóng hộp thoại này để tra cứu việc làm ở chế độ khách.

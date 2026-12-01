@@ -163,17 +163,26 @@ export function App() {
       location?: string;
       skills?: string[];
       remote?: boolean | null;
+      minSalary?: number | null;
+      maxSalary?: number | null;
+      salaryCurrency?: 'VND' | 'USD' | null;
       useProfile?: boolean;
       searchMode?: 'db' | 'web' | 'hybrid';
       page?: number;
     }) => {
       setLoadingJobs(true);
       try {
+        const hasSalaryFilter =
+          (params?.minSalary !== undefined && params?.minSalary !== null) ||
+          (params?.maxSalary !== undefined && params?.maxSalary !== null);
         const res = await jobsApi.search({
           query: params?.query || undefined,
           location: params?.location || undefined,
           skills: params?.skills && params.skills.length > 0 ? params.skills : undefined,
           remote: params?.remote ?? undefined,
+          min_salary: params?.minSalary ?? undefined,
+          max_salary: params?.maxSalary ?? undefined,
+          salary_currency: hasSalaryFilter ? params?.salaryCurrency || 'VND' : undefined,
           use_candidate_profile: Boolean(params?.useProfile),
           search_mode: params?.searchMode || 'db',
           page: params?.page || 1,

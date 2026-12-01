@@ -16,6 +16,9 @@ class JobSearchToolInput(BaseModel):
     employment_type: Optional[str] = Field(None, description="Employment type (e.g., Full-time, Part-time, Internship)")
     skills: Optional[List[str]] = Field(default=None, description="List of required/preferred skills")
     remote: Optional[bool] = Field(None, description="True to filter for remote positions only")
+    min_salary: Optional[int] = Field(None, ge=0, description="Minimum monthly salary filter (e.g., 25000000 for 25M VND, or 2000 with salary_currency='USD')")
+    max_salary: Optional[int] = Field(None, ge=0, description="Maximum monthly salary filter in salary_currency")
+    salary_currency: Optional[Literal["VND", "USD"]] = Field(None, description="Currency unit for salary filter: 'VND' or 'USD'")
     use_candidate_profile: bool = Field(False, description="Set True to autofill criteria from candidate profile")
     search_mode: Literal["db", "web", "hybrid"] = Field(
         "db", description="Search mode: 'db' (database), 'web' (Tavily web discovery), or 'hybrid'"
@@ -43,6 +46,9 @@ def _execute_job_search_tool(
     employment_type: Optional[str] = None,
     skills: Optional[List[str]] = None,
     remote: Optional[bool] = None,
+    min_salary: Optional[int] = None,
+    max_salary: Optional[int] = None,
+    salary_currency: Optional[Literal["VND", "USD"]] = None,
     use_candidate_profile: bool = False,
     search_mode: Literal["db", "web", "hybrid"] = "db",
     page: int = 1,
@@ -78,6 +84,9 @@ def _execute_job_search_tool(
             employment_type=employment_type,
             skills=skills or [],
             remote=remote,
+            min_salary=min_salary,
+            max_salary=max_salary,
+            salary_currency=salary_currency,
             use_candidate_profile=use_candidate_profile,
             search_mode=search_mode,
             page=page,
@@ -106,6 +115,9 @@ def search_jobs_in_db(
     employment_type: Optional[str] = None,
     skills: Optional[List[str]] = None,
     remote: Optional[bool] = None,
+    min_salary: Optional[int] = None,
+    max_salary: Optional[int] = None,
+    salary_currency: Optional[Literal["VND", "USD"]] = None,
     use_candidate_profile: bool = False,
     search_mode: Literal["db", "web", "hybrid"] = "db",
     page: int = 1,
@@ -123,6 +135,9 @@ def search_jobs_in_db(
         employment_type=employment_type,
         skills=skills,
         remote=remote,
+        min_salary=min_salary,
+        max_salary=max_salary,
+        salary_currency=salary_currency,
         use_candidate_profile=use_candidate_profile,
         search_mode=search_mode,
         page=page,
@@ -142,6 +157,9 @@ def search_jobs_on_web(
     employment_type: Optional[str] = None,
     skills: Optional[List[str]] = None,
     remote: Optional[bool] = None,
+    min_salary: Optional[int] = None,
+    max_salary: Optional[int] = None,
+    salary_currency: Optional[Literal["VND", "USD"]] = None,
     use_candidate_profile: bool = False,
     search_mode: Literal["db", "web", "hybrid"] = "web",
     page: int = 1,
@@ -159,6 +177,9 @@ def search_jobs_on_web(
         employment_type=employment_type,
         skills=skills,
         remote=remote,
+        min_salary=min_salary,
+        max_salary=max_salary,
+        salary_currency=salary_currency,
         use_candidate_profile=use_candidate_profile,
         search_mode="web",
         page=page,

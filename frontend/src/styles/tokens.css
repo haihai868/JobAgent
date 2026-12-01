@@ -38,14 +38,17 @@
 
   /* Muted SaaS semantic accents */
   --color-emerald-bg: #ecfdf3;
+  --color-emerald-hover-bg: #d1fae5;
   --color-emerald-border: #a7f3d0;
   --color-emerald-text: #15803d;
 
   --color-amber-bg: #fffbeb;
+  --color-amber-hover-bg: #fef3c7;
   --color-amber-border: #fde68a;
   --color-amber-text: #b45309;
 
   --color-teal-bg: #f0fdfa;
+  --color-teal-hover-bg: #ccfbf1;
   --color-teal-border: #99f6e4;
   --color-teal-text: #0f766e;
 
@@ -94,14 +97,17 @@
 
   /* Muted SaaS semantic accents */
   --color-emerald-bg: #0d2818;
+  --color-emerald-hover-bg: #123b23;
   --color-emerald-border: #166534;
   --color-emerald-text: #34d399;
 
   --color-amber-bg: #2a1c08;
+  --color-amber-hover-bg: #3d280a;
   --color-amber-border: #78350f;
   --color-amber-text: #fbbf24;
 
   --color-teal-bg: #0c2627;
+  --color-teal-hover-bg: #113839;
   --color-teal-border: #115e59;
   --color-teal-text: #2dd4bf;
 

@@ -21,6 +21,7 @@ class JobPickerOption(BaseModel):
     location: Optional[str] = None
     is_remote: bool = False
     employment_type: Optional[str] = None
+    salary_range: Optional[str] = None
     required_skills: List[str] = Field(default_factory=list)
     is_saved: bool = False
 
@@ -110,6 +111,7 @@ class SmartJobResolver:
                 location=job.location,
                 is_remote=bool(job.is_remote),
                 employment_type=job.employment_type,
+                salary_range=job.salary_range,
                 required_skills=list(job.required_skills or [])[:3],
                 is_saved=(job.id in saved_ids),
             )
@@ -132,6 +134,7 @@ class SmartJobResolver:
                 "location": job.location,
                 "is_remote": bool(job.is_remote),
                 "employment_type": job.employment_type,
+                "salary_range": job.salary_range,
                 "required_skills": list(job.required_skills or [])[:5],
             }
             for job in jobs

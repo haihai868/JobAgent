@@ -503,6 +503,7 @@ export const JobPickerCard: React.FC<{
               </div>
               <div style={{ fontSize: 11.5, color: 'var(--color-text-muted)' }}>
                 {item.company}
+                {item.salary_range ? ` • ${item.salary_range}` : ' • Thỏa thuận'}
                 {item.location ? ` • ${item.location}` : ''}
                 {item.is_remote ? ' • Remote' : ''}
                 {item.is_saved ? ' • Đã lưu' : ''}

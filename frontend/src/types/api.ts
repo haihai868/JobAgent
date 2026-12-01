@@ -115,6 +115,9 @@ export interface JobSearchRequest {
   employment_type?: string | null;
   skills?: string[];
   remote?: boolean | null;
+  min_salary?: number | null;
+  max_salary?: number | null;
+  salary_currency?: 'VND' | 'USD' | null;
   use_candidate_profile?: boolean;
   search_mode?: 'db' | 'web' | 'hybrid';
   page?: number;
@@ -128,6 +131,10 @@ export interface JobItemResponse {
   location?: string | null;
   employment_type?: string | null;
   is_remote: boolean;
+  salary_min?: number | null;
+  salary_max?: number | null;
+  salary_currency?: string | null;
+  salary_range?: string | null;
   description_snippet?: string | null;
   required_skills: string[];
   preferred_skills: string[];
@@ -152,6 +159,10 @@ export interface JobDetailResponse {
   location?: string | null;
   employment_type?: string | null;
   is_remote: boolean;
+  salary_min?: number | null;
+  salary_max?: number | null;
+  salary_currency?: string | null;
+  salary_range?: string | null;
   description?: string | null;
   required_skills: string[];
   preferred_skills: string[];
@@ -335,6 +346,7 @@ export interface JobPickerOption {
   location?: string | null;
   is_remote: boolean;
   employment_type?: string | null;
+  salary_range?: string | null;
   required_skills: string[];
   is_saved: boolean;
 }

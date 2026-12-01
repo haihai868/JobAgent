@@ -389,12 +389,14 @@ class AgentChatService:
         if search_mode == "web":
             lines = ["Dưới đây là các vị trí việc làm tìm được (đồng bộ sẵn sàng phân tích):"]
             for idx, j in enumerate(found_jobs, 1):
-                lines.append(f"{idx}. **{j.title}** – {j.company} – {j.location or 'N/A'} [{j.source}]")
+                sal = j.salary_range or "Thỏa thuận"
+                lines.append(f"{idx}. **{j.title}** – {j.company} – {j.location or 'N/A'} – {sal} [{j.source}]")
             lines.append("\n*Bạn có thể gõ `/match 1`, `/gap 1` hoặc `/compare 1, 2` để phân tích ngay!*")
         else:
             lines = ["Dưới đây là các vị trí việc làm phù hợp nhất tìm thấy:"]
             for idx, j in enumerate(found_jobs, 1):
-                lines.append(f"{idx}. **{j.title}** – {j.company} – {j.location or 'N/A'} ({j.employment_type or 'Full-time'})")
+                sal = j.salary_range or "Thỏa thuận"
+                lines.append(f"{idx}. **{j.title}** – {j.company} – {j.location or 'N/A'} – {sal} ({j.employment_type or 'Full-time'})")
             lines.append("\n*Bạn có thể gõ `/match 1` để xem độ phù hợp, `/gap 1` để xem kỹ năng còn thiếu, hoặc `/compare 1, 2` để so sánh!*")
 
         return ChatResponse(

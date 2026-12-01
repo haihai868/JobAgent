@@ -134,7 +134,7 @@ def _format_job_detail_summary(job: dict[str, Any]) -> str:
     title = job.get("title") or "Vị trí tuyển dụng"
     company = job.get("company") or "Doanh nghiệp"
     loc = job.get("location") or "Không xác định"
-    salary = job.get("salary") or "Thỏa thuận"
+    salary = job.get("salary_range") or job.get("salary") or "Thỏa thuận"
 
     lines: list[str] = [
         f"### 💼 {title} – {company}\n",

@@ -398,7 +398,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     {job.is_remote && <span className="badge badge-teal">Remote</span>}
                   </div>
 
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: 11.5, color: 'var(--color-text-muted)' }}>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', fontSize: 11.5, color: 'var(--color-text-muted)' }}>
+                    <span
+                      className={job.salary_range ? 'badge badge-emerald' : 'badge'}
+                      style={{ fontSize: 11, padding: '1px 7px' }}
+                    >
+                      {job.salary_range || 'Thỏa thuận'}
+                    </span>
                     {job.location && (
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                         <MapPin size={12} />
@@ -667,6 +673,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                         </div>
                         <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginTop: 3 }}>
                           {job.company}
+                          {` • ${job.salary_range || 'Thỏa thuận'}`}
                           {job.location ? ` • ${job.location}` : ''}
                           {job.is_remote ? ' • Remote' : ''}
                         </div>

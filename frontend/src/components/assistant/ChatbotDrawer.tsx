@@ -509,6 +509,12 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 3 }}>
                         <span className="badge badge-index">#{job.ordinal}</span>
+                        <span
+                          className={job.salary_range ? 'badge badge-emerald' : 'badge'}
+                          style={{ fontSize: 10.5, padding: '1px 6px' }}
+                        >
+                          {job.salary_range || 'Thỏa thuận'}
+                        </span>
                         {job.is_remote && <span className="badge badge-accent" style={{ fontSize: 10.5, padding: '1px 6px' }}>Remote</span>}
                         {job.is_saved && <span className="badge" style={{ fontSize: 10.5, padding: '1px 6px' }}>Đã lưu</span>}
                       </div>

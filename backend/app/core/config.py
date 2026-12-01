@@ -96,10 +96,10 @@ class Settings(BaseSettings):
 
     # LLM Provider Configuration (gemini, openai, openrouter, anthropic, groq, mistral, 9router, mock)
     LLM_PROVIDER: str = "9router"
-    LLM_MODEL: str = "gemini/gemini-3-flash-preview"
+    LLM_MODEL: str = ""
     LLM_TEMPERATURE: float = 0.1
-    LLM_TIMEOUT: int = 60
-    LLM_MAX_RETRIES: int = 3
+    LLM_TIMEOUT: int = 25
+    LLM_MAX_RETRIES: int = 1
 
     @field_validator("LLM_MODEL", mode="before")
     @classmethod

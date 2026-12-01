@@ -79,6 +79,9 @@ class JobService:
                 location="Hanoi",
                 employment_type="Full-time",
                 is_remote=False,
+                salary_min=18_000_000,
+                salary_max=25_000_000,
+                salary_currency="VND",
                 description="We are seeking a Junior Python Developer to work with FastAPI, PostgreSQL, and Docker. Opportunity to learn microservices architecture and develop production systems.",
                 required_skills=["Python", "FastAPI", "PostgreSQL"],
                 preferred_skills=["Docker", "Git", "Redis"],
@@ -94,6 +97,9 @@ class JobService:
                 location="Ho Chi Minh City",
                 employment_type="Full-time",
                 is_remote=True,
+                salary_min=1200,
+                salary_max=1800,
+                salary_currency="USD",
                 description="Hiring Frontend Developer proficient in React, Next.js, and TailwindCSS. Fully remote position with flexible working hours.",
                 required_skills=["React", "JavaScript", "TypeScript", "Next.js"],
                 preferred_skills=["TailwindCSS", "Redux"],
@@ -109,6 +115,9 @@ class JobService:
                 location="Hanoi",
                 employment_type="Internship",
                 is_remote=False,
+                salary_min=5_000_000,
+                salary_max=8_000_000,
+                salary_currency="VND",
                 description="Internship program for AI/Machine Learning engineers. Participate in research and deployment of NLP and Computer Vision models using PyTorch and TensorFlow.",
                 required_skills=["Python", "PyTorch", "Machine Learning"],
                 preferred_skills=["Docker", "Linux"],
@@ -124,6 +133,9 @@ class JobService:
                 location="Da Nang",
                 employment_type="Full-time",
                 is_remote=False,
+                salary_min=20_000_000,
+                salary_max=30_000_000,
+                salary_currency="VND",
                 description="Develop digital payment systems using Node.js, Express, MongoDB, PostgreSQL, and Kubernetes.",
                 required_skills=["Node.js", "Express", "PostgreSQL", "REST API"],
                 preferred_skills=["Docker", "AWS", "Kubernetes"],
@@ -192,6 +204,12 @@ class JobService:
                     existing.canonical_skills = item["canonical_skills"]
                 if item.get("role_id") and not existing.role_id:
                     existing.role_id = item["role_id"]
+                if item.get("salary_min") is not None and existing.salary_min is None:
+                    existing.salary_min = item["salary_min"]
+                if item.get("salary_max") is not None and existing.salary_max is None:
+                    existing.salary_max = item["salary_max"]
+                if item.get("salary_currency") and (existing.salary_min is not None or existing.salary_max is not None):
+                    existing.salary_currency = item["salary_currency"]
                 persisted.append(existing)
             else:
                 new_job = Job(
@@ -202,6 +220,9 @@ class JobService:
                     location=item.get("location"),
                     employment_type=item.get("employment_type") or "Full-time",
                     is_remote=bool(item.get("is_remote", False)),
+                    salary_min=item.get("salary_min"),
+                    salary_max=item.get("salary_max"),
+                    salary_currency=item.get("salary_currency"),
                     description=item.get("description"),
                     required_skills=item.get("required_skills") or [],
                     preferred_skills=item.get("preferred_skills") or [],
@@ -245,7 +266,7 @@ class JobService:
                         location=job.location,
                         employment_type=job.employment_type,
                         is_remote=job.is_remote,
-                        salary_range=None,
+                        salary_range=job.salary_range,
                         required_skills=(job.required_skills or [])[:5],
                         description_snippet=snippet,
                     )
@@ -275,6 +296,10 @@ class JobService:
                     location=job.location,
                     employment_type=job.employment_type,
                     is_remote=job.is_remote,
+                    salary_min=job.salary_min,
+                    salary_max=job.salary_max,
+                    salary_currency=job.salary_currency,
+                    salary_range=job.salary_range,
                     description_snippet=snippet,
                     required_skills=job.required_skills or [],
                     preferred_skills=job.preferred_skills or [],
@@ -429,6 +454,32 @@ class JobService:
         if request.remote is not None:
             query = query.filter(Job.is_remote == request.remote)
 
+        if request.min_salary is not None or request.max_salary is not None:
+            effective_currency = (request.salary_currency or "VND").strip().upper()
+            query = query.filter(
+                func.upper(Job.salary_currency) == effective_currency,
+                or_(Job.salary_min.is_not(None), Job.salary_max.is_not(None)),
+            )
+            if request.min_salary is not None:
+                query = query.filter(
+                    or_(
+                        Job.salary_max >= request.min_salary,
+                        and_(Job.salary_max.is_(None), Job.salary_min >= request.min_salary),
+                    )
+                )
+            if request.max_salary is not None:
+                query = query.filter(
+                    or_(
+                        Job.salary_min <= request.max_salary,
+                        and_(Job.salary_min.is_(None), Job.salary_max <= request.max_salary),
+                    )
+                )
+        elif request.salary_currency is not None:
+            query = query.filter(
+                func.upper(Job.salary_currency) == request.salary_currency.strip().upper(),
+                or_(Job.salary_min.is_not(None), Job.salary_max.is_not(None)),
+            )
+
         total_items = query.count()
         offset = (request.page - 1) * effective_page_size
         jobs = query.order_by(Job.created_at.desc()).offset(offset).limit(effective_page_size).all()
@@ -490,6 +541,10 @@ class JobService:
             location=job.location,
             employment_type=job.employment_type,
             is_remote=job.is_remote,
+            salary_min=job.salary_min,
+            salary_max=job.salary_max,
+            salary_currency=job.salary_currency,
+            salary_range=job.salary_range,
             description=job.description,
             required_skills=job.required_skills or [],
             preferred_skills=job.preferred_skills or [],
@@ -522,6 +577,10 @@ class JobService:
             location=job.location,
             employment_type=job.employment_type,
             is_remote=job.is_remote,
+            salary_min=job.salary_min,
+            salary_max=job.salary_max,
+            salary_currency=job.salary_currency,
+            salary_range=job.salary_range,
             description=job.description,
             required_skills=job.required_skills or [],
             preferred_skills=job.preferred_skills or [],
@@ -628,6 +687,10 @@ class JobService:
                 location=job.location,
                 employment_type=job.employment_type,
                 is_remote=job.is_remote,
+                salary_min=job.salary_min,
+                salary_max=job.salary_max,
+                salary_currency=job.salary_currency,
+                salary_range=job.salary_range,
                 description_snippet=snippet,
                 required_skills=job.required_skills or [],
                 preferred_skills=job.preferred_skills or [],

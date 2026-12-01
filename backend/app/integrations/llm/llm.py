@@ -41,7 +41,10 @@ def _resolve_model_name(
         return explicit_model.strip()
 
     if provider_specific_env_key:
-        spec_model = (os.getenv(provider_specific_env_key) or provider_specific_setting or "").strip()
+        if provider_specific_env_key in os.environ:
+            spec_model = os.environ[provider_specific_env_key].strip()
+        else:
+            spec_model = (provider_specific_setting or "").strip()
         if spec_model:
             return spec_model
 
@@ -49,11 +52,49 @@ def _resolve_model_name(
         os.getenv("LLM_PROVIDER") or settings.LLM_PROVIDER or "gemini"
     )
     if provider_arg is None or canonical_provider == active_env_provider:
-        global_model = (os.getenv("LLM_MODEL") or settings.LLM_MODEL or "").strip()
+        if "LLM_MODEL" in os.environ:
+            global_model = os.environ["LLM_MODEL"].strip()
+        else:
+            global_model = (settings.LLM_MODEL or "").strip()
         if global_model:
             return global_model
 
     return default_model
+
+
+_NINEROUTER_CHAT_CLS: Optional[type] = None
+
+
+def _get_ninerouter_chat_cls() -> type:
+    """Lazily build ChatOpenAI subclass for 9Router defaulting structured output to function_calling."""
+    global _NINEROUTER_CHAT_CLS
+    if _NINEROUTER_CHAT_CLS is None:
+        from langchain_openai import ChatOpenAI
+
+        class _NineRouterChatOpenAI(ChatOpenAI):
+            """ChatOpenAI subclass using function_calling for structured outputs on 9Router gateways."""
+
+            def with_structured_output(
+                self,
+                schema: Any = None,
+                *,
+                method: str = "function_calling",
+                include_raw: bool = False,
+                strict: Optional[bool] = None,
+                tools: Optional[list] = None,
+                **kwargs: Any,
+            ) -> Any:
+                return super().with_structured_output(
+                    schema,
+                    method=method,
+                    include_raw=include_raw,
+                    strict=strict,
+                    tools=tools,
+                    **kwargs,
+                )
+
+        _NINEROUTER_CHAT_CLS = _NineRouterChatOpenAI
+    return _NINEROUTER_CHAT_CLS
 
 
 def get_llm_model(
@@ -93,7 +134,7 @@ def get_llm_model(
         if gemini_key and not os.getenv("GOOGLE_API_KEY"):
             os.environ["GOOGLE_API_KEY"] = gemini_key
 
-        name = _resolve_model_name(prov, model_name, provider, "gemini-2.5-flash")
+        name = _resolve_model_name(prov, model_name, provider, "gemini-3.5-flash-lite")
         from langchain_google_genai import ChatGoogleGenerativeAI
         return ChatGoogleGenerativeAI(
             model=name,
@@ -231,12 +272,12 @@ def get_llm_model(
             prov,
             model_name,
             provider,
-            default_model="kr/claude-sonnet-4.5",
+            default_model="gemini/gemini-3.5-flash-lite",
             provider_specific_env_key="NINEROUTER_MODEL",
             provider_specific_setting=settings.NINEROUTER_MODEL,
         )
-        from langchain_openai import ChatOpenAI
-        return ChatOpenAI(
+        NineRouterChatOpenAI = _get_ninerouter_chat_cls()
+        return NineRouterChatOpenAI(
             model=name,
             temperature=temp,
             api_key=ninerouter_key,

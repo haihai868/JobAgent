@@ -1,19 +1,27 @@
+import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from app.core.config import settings
-from app.core.database import engine, Base
+from app.core.database import engine, Base, SessionLocal
 from app.core.exceptions import AppError
 # Import all models to ensure Base.metadata registers all tables
 import app.models  # noqa: F401
 from app.api.v1.router import api_router
+from app.services.demo_seed_service import seed_demo_personas_if_missing
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Initialize database tables if they do not exist
     Base.metadata.create_all(bind=engine)
+    if os.getenv("TESTING") != "1" and (settings.ENVIRONMENT or "development").strip().lower() not in {"production", "prod"}:
+        db = SessionLocal()
+        try:
+            seed_demo_personas_if_missing(db)
+        finally:
+            db.close()
     yield
 
 

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bookmark, BookmarkCheck, ExternalLink, MapPin, Briefcase, X } from 'lucide-react';
+import { Banknote, Bookmark, BookmarkCheck, ExternalLink, MapPin, Briefcase, X } from 'lucide-react';
 import type { JobDetailResponse } from '../../types/api';
 
 interface JobDetailSlideOverProps {
@@ -44,6 +44,10 @@ export const JobDetailSlideOver: React.FC<JobDetailSlideOverProps> = ({
           ) : (
             <>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, fontSize: 12, color: 'var(--color-text-secondary)' }}>
+                <span className={job.salary_range ? 'badge badge-emerald' : 'badge'}>
+                  <Banknote size={12} />
+                  {job.salary_range || 'Thỏa thuận'}
+                </span>
                 {job.location && (
                   <span className="badge">
                     <MapPin size={12} />

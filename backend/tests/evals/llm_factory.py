@@ -58,13 +58,13 @@ def resolve_eval_models_config() -> EvalModelSelection:
     elif judge_prov == "openrouter":
         judge_model = "openai/gpt-4o-mini"
     elif judge_prov == "9router":
-        judge_model = "kr/claude-sonnet-4.5" if (subj_model or "").startswith("gemini") else "gemini-2.5-flash"
+        judge_model = "oc/deepseek-v4.1-flash-free" if "gemini" in (subj_model or "").lower() else "gemini/gemini-3.5-flash-lite"
     elif judge_prov == "openai":
         judge_model = "gpt-4o-mini"
     elif judge_prov == "anthropic":
         judge_model = "claude-3-5-haiku-20241022"
     else:
-        judge_model = "gemini-2.5-flash"
+        judge_model = "gemini-3.5-flash-lite"
 
     judge_temp_str = _env_or_none("EVAL_JUDGE_TEMPERATURE")
     judge_temp = float(judge_temp_str) if judge_temp_str is not None else 0.0

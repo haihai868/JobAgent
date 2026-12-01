@@ -39,6 +39,9 @@ class ExtractedWebJobItem(BaseModel):
     location: Optional[str] = Field(None, description="Thành phố / khu vực làm việc")
     employment_type: Optional[str] = Field("Full-time", description="Full-time, Part-time, Internship hoặc Contract")
     is_remote: bool = Field(False, description="True nếu làm việc từ xa (Remote / WFH hoàn toàn)")
+    salary_min: Optional[int] = Field(None, description="Mức lương tối thiểu theo tháng (VND nguyên số vd 25000000, hoặc USD vd 1500); None nếu thỏa thuận")
+    salary_max: Optional[int] = Field(None, description="Mức lương tối đa theo tháng (VND hoặc USD); None nếu không nêu rõ")
+    salary_currency: Optional[str] = Field(None, description="'VND' hoặc 'USD' nếu có thông tin lương; None nếu thỏa thuận")
     required_skills: List[str] = Field(default_factory=list, description="Kỹ năng bắt buộc được nêu rõ trong JD")
     preferred_skills: List[str] = Field(default_factory=list, description="Kỹ năng ưu tiên / điểm cộng được nêu rõ trong JD")
     experience_level: Optional[str] = Field(None, description="intern, fresher, junior, middle hoặc senior")
@@ -146,6 +149,63 @@ def _infer_experience_requirements(text: str) -> Dict[str, Any]:
     return req
 
 
+def _infer_salary(text: str) -> tuple[Optional[int], Optional[int], Optional[str]]:
+    """Deterministically extract monthly (salary_min, salary_max, salary_currency) from JD prose."""
+    if not text:
+        return None, None, None
+
+    # 1. USD range: "$1,500 - $2,500", "1500 - 2500 USD"
+    usd_range = re.search(
+        r"(?:\$\s*(\d[\d,]*)\s*(?:-|–|to|đến)\s*\$?\s*(\d[\d,]*)|(\d[\d,]*)\s*(?:-|–|to|đến)\s*(\d[\d,]*)\s*usd\b)",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if usd_range:
+        raw_lo = usd_range.group(1) or usd_range.group(3)
+        raw_hi = usd_range.group(2) or usd_range.group(4)
+        lo, hi = int(raw_lo.replace(",", "")), int(raw_hi.replace(",", ""))
+        if 100 <= lo <= 50_000 and lo <= hi <= 50_000:
+            return lo, hi, "USD"
+
+    # 2. USD single bound: "up to $3,000", "from $2,000", "$2,500 USD"
+    usd_up = re.search(r"(?:up\s*to|tới|đến)\s*\$?\s*(\d[\d,]*)\s*(?:usd)?\b", text, flags=re.IGNORECASE)
+    if usd_up and ("$" in usd_up.group(0) or "usd" in usd_up.group(0).lower()):
+        hi = int(usd_up.group(1).replace(",", ""))
+        if 100 <= hi <= 50_000:
+            return None, hi, "USD"
+    usd_from = re.search(r"(?:from|từ|>=)\s*\$?\s*(\d[\d,]*)\s*(?:usd)?\b", text, flags=re.IGNORECASE)
+    if usd_from and ("$" in usd_from.group(0) or "usd" in usd_from.group(0).lower()):
+        lo = int(usd_from.group(1).replace(",", ""))
+        if 100 <= lo <= 50_000:
+            return lo, None, "USD"
+
+    # 3. VND millions range: "20 - 35 triệu", "20-35tr", "20 - 35M VND"
+    vnd_m_range = re.search(
+        r"\b(\d+(?:[.,]\d+)?)\s*(?:-|–|to|đến)\s*(\d+(?:[.,]\d+)?)\s*(?:triệu|tr\b|m\s*vnd\b)",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if vnd_m_range:
+        lo_m = float(vnd_m_range.group(1).replace(",", "."))
+        hi_m = float(vnd_m_range.group(2).replace(",", "."))
+        if 1 <= lo_m <= 500 and lo_m <= hi_m <= 500:
+            return int(round(lo_m * 1_000_000)), int(round(hi_m * 1_000_000)), "VND"
+
+    # 4. VND millions single bound: "từ 25 triệu", "lên tới 40 triệu"
+    vnd_m_up = re.search(r"(?:up\s*to|lên\s*tới|tới|đến)\s*(\d+(?:[.,]\d+)?)\s*(?:triệu|tr\b)", text, flags=re.IGNORECASE)
+    if vnd_m_up:
+        hi_m = float(vnd_m_up.group(1).replace(",", "."))
+        if 1 <= hi_m <= 500:
+            return None, int(round(hi_m * 1_000_000)), "VND"
+    vnd_m_from = re.search(r"(?:từ|from)\s*(\d+(?:[.,]\d+)?)\s*(?:triệu|tr\b)", text, flags=re.IGNORECASE)
+    if vnd_m_from:
+        lo_m = float(vnd_m_from.group(1).replace(",", "."))
+        if 1 <= lo_m <= 500:
+            return int(round(lo_m * 1_000_000)), None, "VND"
+
+    return None, None, None
+
+
 class WebJobExtractionService:
     """
     3-Step Hybrid Web JD Parser:
@@ -171,6 +231,7 @@ class WebJobExtractionService:
         location = _infer_location(combined)
         employment_type = _infer_employment_type(combined)
         exp_req = _infer_experience_requirements(combined)
+        salary_min, salary_max, salary_currency = _infer_salary(combined)
 
         scanned_input = re.sub(r"[,;:()\[\]{}•|!?\"']+", " ", combined)
         scanned_dtos = TaxonomyService.scan_text_for_skills(scanned_input, db=db)
@@ -185,6 +246,9 @@ class WebJobExtractionService:
             "location": location,
             "employment_type": employment_type,
             "is_remote": is_remote,
+            "salary_min": salary_min,
+            "salary_max": salary_max,
+            "salary_currency": salary_currency,
             "description": sanitized_text or hit.content or hit.title,
             "required_skills": req_skills,
             "preferred_skills": pref_skills,
@@ -282,6 +346,14 @@ class WebJobExtractionService:
                 if item.experience_level:
                     exp_req["level"] = item.experience_level
 
+                s_min = item.salary_min
+                s_max = item.salary_max
+                s_curr = (item.salary_currency or "").strip().upper() or None
+                if s_min is None and s_max is None:
+                    s_min, s_max, s_curr = _infer_salary(clean_text)
+                elif s_curr not in {"VND", "USD"}:
+                    s_curr = "VND"
+
                 extracted_records.append({
                     "source": hit.source_label,
                     "external_id": compute_web_external_id(hit.canonical_url),
@@ -290,6 +362,9 @@ class WebJobExtractionService:
                     "location": item.location or _infer_location(clean_text),
                     "employment_type": item.employment_type or _infer_employment_type(clean_text),
                     "is_remote": bool(item.is_remote),
+                    "salary_min": s_min,
+                    "salary_max": s_max,
+                    "salary_currency": s_curr,
                     "description": (item.clean_description or clean_text or hit.content).strip(),
                     "required_skills": list(dict.fromkeys(s.strip() for s in item.required_skills if s and s.strip())),
                     "preferred_skills": list(dict.fromkeys(s.strip() for s in item.preferred_skills if s and s.strip())),

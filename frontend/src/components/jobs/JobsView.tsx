@@ -1,18 +1,25 @@
 import React, { useState } from 'react';
 import {
+  Banknote,
   Bookmark,
   BookmarkCheck,
   Briefcase,
+  Building2,
   ChevronLeft,
   ChevronRight,
+  Eye,
+  FileText,
   Globe,
   MapPin,
   Search,
+  Target,
+  TrendingUp,
   UserCheck,
 } from 'lucide-react';
 import type { JobItemResponse } from '../../types/api';
 
 type SearchMode = 'db' | 'web' | 'hybrid';
+type SalaryCurrency = 'VND' | 'USD';
 
 interface JobsViewProps {
   jobs: JobItemResponse[];
@@ -27,6 +34,9 @@ interface JobsViewProps {
     location: string;
     skills: string[];
     remote: boolean | null;
+    minSalary: number | null;
+    maxSalary: number | null;
+    salaryCurrency: SalaryCurrency | null;
     useProfile: boolean;
     searchMode: SearchMode;
     page: number;
@@ -38,6 +48,32 @@ interface JobsViewProps {
 }
 
 const QUICK_SKILLS = ['Python', 'FastAPI', 'Docker', 'PostgreSQL', 'React', 'TypeScript'];
+
+const SALARY_PRESETS: Record<SalaryCurrency, Array<{ label: string; value: number | null }>> = {
+  VND: [
+    { label: 'Tất cả', value: null },
+    { label: '≥ 15tr', value: 15 },
+    { label: '≥ 25tr', value: 25 },
+    { label: '≥ 40tr', value: 40 },
+  ],
+  USD: [
+    { label: 'Tất cả', value: null },
+    { label: '≥ $1,000', value: 1000 },
+    { label: '≥ $2,000', value: 2000 },
+    { label: '≥ $3,000', value: 3000 },
+  ],
+};
+
+function parseSalaryInput(raw: string, currency: SalaryCurrency): number | null {
+  const cleaned = raw.trim().replace(/,/g, '');
+  if (!cleaned) return null;
+  const num = Number(cleaned);
+  if (!Number.isFinite(num) || num < 0) return null;
+  if (currency === 'VND') {
+    return num >= 100000 ? Math.round(num) : Math.round(num * 1_000_000);
+  }
+  return Math.round(num);
+}
 
 export const JobsView: React.FC<JobsViewProps> = ({
   jobs,
@@ -58,22 +94,47 @@ export const JobsView: React.FC<JobsViewProps> = ({
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
   const [remoteOnly, setRemoteOnly] = useState(false);
   const [searchMode, setSearchMode] = useState<SearchMode>('db');
+  const [salaryCurrency, setSalaryCurrency] = useState<SalaryCurrency>('VND');
+  const [minSalaryInput, setMinSalaryInput] = useState('');
+  const [maxSalaryInput, setMaxSalaryInput] = useState('');
+  const [salaryError, setSalaryError] = useState<string | null>(null);
 
   const runSearch = (
     nextPage = 1,
     useProfile = false,
-    overrideSkills?: string[],
-    overrideRemote?: boolean,
-    overrideMode?: SearchMode,
+    overrides?: {
+      skills?: string[];
+      remote?: boolean;
+      mode?: SearchMode;
+      currency?: SalaryCurrency;
+      minInput?: string;
+      maxInput?: string;
+    },
   ) => {
-    const sk = overrideSkills ?? selectedSkills;
-    const rem = overrideRemote ?? remoteOnly;
-    const mode = overrideMode ?? searchMode;
+    const sk = overrides?.skills ?? selectedSkills;
+    const rem = overrides?.remote ?? remoteOnly;
+    const mode = overrides?.mode ?? searchMode;
+    const cur = overrides?.currency ?? salaryCurrency;
+    const minStr = overrides?.minInput !== undefined ? overrides.minInput : minSalaryInput;
+    const maxStr = overrides?.maxInput !== undefined ? overrides.maxInput : maxSalaryInput;
+
+    const minVal = parseSalaryInput(minStr, cur);
+    const maxVal = parseSalaryInput(maxStr, cur);
+    if (minVal !== null && maxVal !== null && minVal > maxVal) {
+      setSalaryError('Mức lương tối thiểu không được lớn hơn mức tối đa.');
+      return;
+    }
+    setSalaryError(null);
+
+    const hasSalaryFilter = minVal !== null || maxVal !== null;
     onSearch({
       query: query.trim(),
       location: location.trim(),
       skills: sk,
       remote: rem ? true : null,
+      minSalary: minVal,
+      maxSalary: maxVal,
+      salaryCurrency: hasSalaryFilter ? cur : null,
       useProfile,
       searchMode: mode,
       page: nextPage,
@@ -84,13 +145,33 @@ export const JobsView: React.FC<JobsViewProps> = ({
     const exists = selectedSkills.includes(skill);
     const next = exists ? selectedSkills.filter((s) => s !== skill) : [...selectedSkills, skill];
     setSelectedSkills(next);
-    runSearch(1, false, next, remoteOnly);
+    runSearch(1, false, { skills: next });
   };
 
   const toggleRemote = () => {
     const next = !remoteOnly;
     setRemoteOnly(next);
-    runSearch(1, false, selectedSkills, next);
+    runSearch(1, false, { remote: next });
+  };
+
+  const handleCurrencyChange = (nextCurrency: SalaryCurrency) => {
+    if (nextCurrency === salaryCurrency) return;
+    const hadSalaryFilter = Boolean(minSalaryInput.trim() || maxSalaryInput.trim());
+    setSalaryCurrency(nextCurrency);
+    setMinSalaryInput('');
+    setMaxSalaryInput('');
+    setSalaryError(null);
+    if (hadSalaryFilter) {
+      runSearch(1, false, { currency: nextCurrency, minInput: '', maxInput: '' });
+    }
+  };
+
+  const handleSalaryPreset = (presetValue: number | null) => {
+    const nextMin = presetValue === null ? '' : String(presetValue);
+    setMinSalaryInput(nextMin);
+    setMaxSalaryInput('');
+    setSalaryError(null);
+    runSearch(1, false, { minInput: nextMin, maxInput: '' });
   };
 
   const handleUseProfile = () => {
@@ -101,13 +182,24 @@ export const JobsView: React.FC<JobsViewProps> = ({
     runSearch(1, true);
   };
 
+  const hasActiveFilters = Boolean(
+    query.trim() ||
+      location.trim() ||
+      selectedSkills.length > 0 ||
+      remoteOnly ||
+      minSalaryInput.trim() ||
+      maxSalaryInput.trim(),
+  );
+
+  const presets = SALARY_PRESETS[salaryCurrency];
+
   return (
     <div>
       <div className="page-header">
         <div>
           <h1 className="page-title">Tìm kiếm việc làm</h1>
           <p className="page-subtitle">
-            Tra cứu theo vai trò và danh mục kỹ năng chuẩn hóa, đánh số thứ tự để tham chiếu nhanh với Chatbot AI.
+            Tra cứu theo vai trò, mức lương và danh mục kỹ năng chuẩn hóa, đánh số thứ tự để tham chiếu nhanh với Chatbot AI.
           </p>
         </div>
         <div className="header-actions">
@@ -180,7 +272,16 @@ export const JobsView: React.FC<JobsViewProps> = ({
         </div>
 
         <div className="filter-chips-row">
-          <span style={{ fontSize: 12, color: 'var(--color-text-muted)', marginRight: 2, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          <span
+            style={{
+              fontSize: 12,
+              color: 'var(--color-text-muted)',
+              marginRight: 2,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+            }}
+          >
             <Globe size={12} />
             Nguồn:
           </span>
@@ -197,13 +298,96 @@ export const JobsView: React.FC<JobsViewProps> = ({
               className={`chip-btn ${searchMode === modeOpt.key ? 'active' : ''}`}
               onClick={() => {
                 setSearchMode(modeOpt.key);
-                runSearch(1, false, selectedSkills, remoteOnly, modeOpt.key);
+                runSearch(1, false, { mode: modeOpt.key });
               }}
             >
               {modeOpt.label}
             </button>
           ))}
         </div>
+
+        {/* Salary Filter Row */}
+        <div className="salary-filter-row">
+          <span
+            style={{
+              fontSize: 12,
+              color: 'var(--color-text-muted)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+            }}
+          >
+            <Banknote size={13} />
+            Mức lương:
+          </span>
+
+          <div className="currency-toggle" role="group" aria-label="Đơn vị tiền tệ lọc lương">
+            {(['VND', 'USD'] as const).map((cur) => (
+              <button
+                key={cur}
+                type="button"
+                className={`currency-toggle-btn ${salaryCurrency === cur ? 'active' : ''}`}
+                onClick={() => handleCurrencyChange(cur)}
+              >
+                {cur}
+              </button>
+            ))}
+          </div>
+
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+            {presets.map((preset) => {
+              const isPresetActive =
+                preset.value === null
+                  ? !minSalaryInput.trim() && !maxSalaryInput.trim()
+                  : minSalaryInput.trim() === String(preset.value) && !maxSalaryInput.trim();
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  className={`chip-btn ${isPresetActive ? 'active' : ''}`}
+                  onClick={() => handleSalaryPreset(preset.value)}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="salary-range-inputs">
+            <input
+              type="number"
+              min={0}
+              step={salaryCurrency === 'VND' ? 1 : 100}
+              className="input salary-num-input"
+              aria-label="Mức lương tối thiểu"
+              placeholder={salaryCurrency === 'VND' ? 'Từ (tr)' : 'Từ ($)'}
+              value={minSalaryInput}
+              onChange={(e) => {
+                setMinSalaryInput(e.target.value);
+                if (salaryError) setSalaryError(null);
+              }}
+            />
+            <span style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>–</span>
+            <input
+              type="number"
+              min={0}
+              step={salaryCurrency === 'VND' ? 1 : 100}
+              className="input salary-num-input"
+              aria-label="Mức lương tối đa"
+              placeholder={salaryCurrency === 'VND' ? 'Đến (tr)' : 'Đến ($)'}
+              value={maxSalaryInput}
+              onChange={(e) => {
+                setMaxSalaryInput(e.target.value);
+                if (salaryError) setSalaryError(null);
+              }}
+            />
+            <span style={{ fontSize: 11.5, color: 'var(--color-text-muted)' }}>
+              {salaryCurrency === 'VND' ? 'triệu VND' : 'USD'}
+            </span>
+          </div>
+        </div>
+
+        {salaryError && <div className="salary-filter-error">{salaryError}</div>}
 
         <div className="filter-chips-row">
           <span style={{ fontSize: 12, color: 'var(--color-text-muted)', marginRight: 2 }}>
@@ -226,7 +410,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
           >
             Làm việc từ xa (Remote)
           </button>
-          {(query || location || selectedSkills.length > 0 || remoteOnly) && (
+          {hasActiveFilters && (
             <button
               type="button"
               className="btn btn-ghost btn-sm"
@@ -236,11 +420,17 @@ export const JobsView: React.FC<JobsViewProps> = ({
                 setLocation('');
                 setSelectedSkills([]);
                 setRemoteOnly(false);
+                setMinSalaryInput('');
+                setMaxSalaryInput('');
+                setSalaryError(null);
                 onSearch({
                   query: '',
                   location: '',
                   skills: [],
                   remote: null,
+                  minSalary: null,
+                  maxSalary: null,
+                  salaryCurrency: null,
                   useProfile: false,
                   searchMode,
                   page: 1,
@@ -288,11 +478,17 @@ export const JobsView: React.FC<JobsViewProps> = ({
               setSelectedSkills([]);
               setRemoteOnly(false);
               setSearchMode('db');
+              setMinSalaryInput('');
+              setMaxSalaryInput('');
+              setSalaryError(null);
               onSearch({
                 query: '',
                 location: '',
                 skills: [],
                 remote: null,
+                minSalary: null,
+                maxSalary: null,
+                salaryCurrency: null,
                 useProfile: false,
                 searchMode: 'db',
                 page: 1,
@@ -325,7 +521,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
                   {job.is_remote && <span className="badge badge-accent">Remote</span>}
                   <button
                     type="button"
-                    className={`btn btn-sm ${job.is_saved ? 'btn-primary' : 'btn-secondary'}`}
+                    className={`btn btn-sm job-save-btn ${job.is_saved ? 'btn-primary' : 'btn-secondary'}`}
                     onClick={() => onToggleSave(job.id, job.is_saved)}
                   >
                     {job.is_saved ? <BookmarkCheck size={13} /> : <Bookmark size={13} />}
@@ -334,20 +530,48 @@ export const JobsView: React.FC<JobsViewProps> = ({
                 </div>
 
                 <div className="job-meta-line">
-                  <strong style={{ color: 'var(--color-text-primary)', fontWeight: 500 }}>
-                    {job.company}
-                  </strong>
-                  {job.location && <span>• {job.location}</span>}
-                  {job.employment_type && <span>• {job.employment_type}</span>}
+                  <span className="job-meta-item">
+                    <Building2 size={13} />
+                    <strong style={{ color: 'var(--color-text-primary)', fontWeight: 500 }}>
+                      {job.company}
+                    </strong>
+                  </span>
+                  <span
+                    className={job.salary_range ? 'badge badge-emerald' : 'badge'}
+                    style={{ fontSize: 11.5 }}
+                  >
+                    <Banknote size={12} />
+                    {job.salary_range || 'Thỏa thuận'}
+                  </span>
+                  {job.location && (
+                    <span className="job-meta-item">
+                      <MapPin size={12} />
+                      {job.location}
+                    </span>
+                  )}
+                  {job.employment_type && (
+                    <span className="job-meta-item">
+                      <Briefcase size={12} />
+                      {job.employment_type}
+                    </span>
+                  )}
                 </div>
 
                 {job.required_skills.length > 0 && (
                   <div className="job-skills-row">
-                    {job.required_skills.slice(0, 6).map((skill) => (
-                      <span key={skill} className="badge">
-                        {skill}
-                      </span>
-                    ))}
+                    {job.required_skills.slice(0, 6).map((skill) => {
+                      const isMatched = selectedSkills.some(
+                        (s) => s.toLowerCase() === skill.toLowerCase(),
+                      );
+                      return (
+                        <span
+                          key={skill}
+                          className={`badge job-skill-badge ${isMatched ? 'matched-filter' : ''}`}
+                        >
+                          {skill}
+                        </span>
+                      );
+                    })}
                   </div>
                 )}
 
@@ -358,30 +582,34 @@ export const JobsView: React.FC<JobsViewProps> = ({
                 <div className="job-action-pills">
                   <button
                     type="button"
-                    className="btn btn-secondary btn-sm"
+                    className="job-action-btn job-action-btn--detail"
                     onClick={() => onOpenDetail(job.id)}
                   >
+                    <Eye size={13} />
                     Xem chi tiết JD
                   </button>
                   <button
                     type="button"
-                    className="btn btn-secondary btn-sm"
+                    className="job-action-btn job-action-btn--match"
                     onClick={() => onQuickAction('match', job, ordinal)}
                   >
+                    <Target size={13} />
                     Đánh giá độ phù hợp
                   </button>
                   <button
                     type="button"
-                    className="btn btn-secondary btn-sm"
+                    className="job-action-btn job-action-btn--gap"
                     onClick={() => onQuickAction('gap', job, ordinal)}
                   >
+                    <TrendingUp size={13} />
                     Phân tích khoảng cách kỹ năng
                   </button>
                   <button
                     type="button"
-                    className="btn btn-secondary btn-sm"
+                    className="job-action-btn job-action-btn--cv"
                     onClick={() => onQuickAction('cv', job, ordinal)}
                   >
+                    <FileText size={13} />
                     Tạo bản thảo CV
                   </button>
                 </div>

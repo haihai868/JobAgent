@@ -1,5 +1,16 @@
 import React, { useState } from 'react';
-import { Bookmark, Scale, Trash2 } from 'lucide-react';
+import {
+  Banknote,
+  Bookmark,
+  Briefcase,
+  Calendar,
+  FileText,
+  MapPin,
+  Scale,
+  Target,
+  Trash2,
+  TrendingUp,
+} from 'lucide-react';
 import type {
   JobComparisonResponse,
   JobItemResponse,
@@ -124,22 +135,16 @@ export const SavedJobsView: React.FC<SavedJobsViewProps> = ({
             const j = item.job;
             const isChecked = selectedIds.includes(j.id);
             return (
-              <div
+              <article
                 key={item.saved_id}
-                className={`card ${isChecked ? 'selected' : ''}`}
-                style={{
-                  padding: '14px 16px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 10,
-                  borderColor: isChecked ? 'var(--color-brand-primary)' : undefined,
-                }}
+                className={`card job-card ${isChecked ? 'selected' : ''}`}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <div className="job-card-top">
                   <span className="badge badge-index">#{idx + 1}</span>
-                  <strong style={{ flex: 1, fontSize: 14 }}>
+                  <h3 className="job-card-title" style={{ cursor: 'default' }}>
                     {j.title} — {j.company}
-                  </strong>
+                  </h3>
+                  {j.is_remote && <span className="badge badge-accent">Remote</span>}
                   <button
                     type="button"
                     className={`chip-btn ${isChecked ? 'active' : ''}`}
@@ -149,15 +154,27 @@ export const SavedJobsView: React.FC<SavedJobsViewProps> = ({
                   </button>
                 </div>
 
-                <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
-                  {[
-                    j.location,
-                    j.employment_type,
-                    j.is_remote ? 'Remote' : null,
-                    `Đã lưu ${new Date(item.saved_at).toLocaleDateString('vi-VN')}`,
-                  ]
-                    .filter(Boolean)
-                    .join(' • ')}
+                <div className="job-meta-line" style={{ fontSize: 12 }}>
+                  <span className={j.salary_range ? 'badge badge-emerald' : 'badge'} style={{ fontSize: 11.5 }}>
+                    <Banknote size={12} />
+                    {j.salary_range || 'Thỏa thuận'}
+                  </span>
+                  {j.location && (
+                    <span className="job-meta-item">
+                      <MapPin size={12} />
+                      {j.location}
+                    </span>
+                  )}
+                  {j.employment_type && (
+                    <span className="job-meta-item">
+                      <Briefcase size={12} />
+                      {j.employment_type}
+                    </span>
+                  )}
+                  <span className="job-meta-item">
+                    <Calendar size={12} />
+                    Đã lưu {new Date(item.saved_at).toLocaleDateString('vi-VN')}
+                  </span>
                 </div>
 
                 <input
@@ -168,34 +185,44 @@ export const SavedJobsView: React.FC<SavedJobsViewProps> = ({
                   onChange={(e) => updateNote(j.id, e.target.value)}
                 />
 
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <div className="job-action-pills">
                   <button
                     type="button"
-                    className="btn btn-secondary btn-sm"
+                    className="job-action-btn job-action-btn--match"
+                    onClick={() => onQuickAction('match', j, idx + 1)}
+                  >
+                    <Target size={13} />
+                    Đánh giá độ phù hợp
+                  </button>
+                  <button
+                    type="button"
+                    className="job-action-btn job-action-btn--gap"
                     onClick={() => onQuickAction('gap', j, idx + 1)}
                   >
+                    <TrendingUp size={13} />
                     Phân tích khoảng cách kỹ năng
                   </button>
                   <button
                     type="button"
-                    className="btn btn-secondary btn-sm"
+                    className="job-action-btn job-action-btn--cv"
                     onClick={() => onQuickAction('cv', j, idx + 1)}
                   >
+                    <FileText size={13} />
                     Tạo bản thảo CV
                   </button>
                   <button
                     type="button"
-                    className="btn btn-outline-muted btn-sm"
+                    className="job-action-btn job-action-btn--danger"
                     onClick={() => {
                       setSelectedIds((prev) => prev.filter((id) => id !== j.id));
                       void onUnsave(j.id);
                     }}
                   >
-                    <Trash2 size={12} />
+                    <Trash2 size={13} />
                     Bỏ lưu
                   </button>
                 </div>
-              </div>
+              </article>
             );
           })}
         </div>
