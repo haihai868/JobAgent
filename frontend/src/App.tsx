@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Bookmark,
   FileText,
@@ -8,6 +9,7 @@ import {
   MessageSquare,
   Moon,
   Search,
+  ShieldCheck,
   Sun,
   User,
   X,
@@ -88,6 +90,7 @@ const WELCOME_MSG: ChatMessageItem = {
 };
 
 export function App() {
+  const navigate = useNavigate();
   const [tab, setTab] = useState<TabKey>('overview');
   const [theme, setTheme] = useState<ThemeMode>(() => {
     const saved = localStorage.getItem(THEME_KEY);
@@ -766,6 +769,18 @@ export function App() {
             <User size={16} />
             <span>Hồ sơ năng lực</span>
           </button>
+
+          {user?.role === 'ADMIN' && (
+            <button
+              type="button"
+              className="nav-item"
+              style={{ marginTop: 8, borderTop: '1px solid var(--color-border-subtle)', paddingTop: 10 }}
+              onClick={() => navigate('/admin/dashboard')}
+            >
+              <ShieldCheck size={16} />
+              <span>Khu vực quản trị</span>
+            </button>
+          )}
         </nav>
 
         <div className="sidebar-footer">

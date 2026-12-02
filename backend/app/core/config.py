@@ -28,6 +28,11 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 120
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
+    # Optional Initial Admin Bootstrap (disabled when TESTING=1)
+    INITIAL_ADMIN_EMAIL: str = ""
+    INITIAL_ADMIN_PASSWORD: str = ""
+    INITIAL_ADMIN_FULL_NAME: str = "System Administrator"
+
     @model_validator(mode="after")
     def validate_security_settings(self) -> "Settings":
         """Fail fast on weak SECRET_KEY in production; warn only in development."""

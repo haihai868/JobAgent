@@ -2,6 +2,7 @@ export interface UserResponse {
   id: string;
   email: string;
   full_name?: string | null;
+  role?: 'USER' | 'ADMIN';
   is_active: boolean;
   created_at: string;
 }
@@ -422,4 +423,155 @@ export interface AgentMemoryResponse {
     episodic_events: Array<Record<string, unknown>>;
     memory_block: string;
   };
+}
+
+// ==============================================================================
+// Admin Portal Types (IMP-36)
+// ==============================================================================
+
+export interface AdminUsersKPI {
+  total_users: number;
+  new_users_in_window: number;
+  active_users: number;
+  locked_users: number;
+  admin_users: number;
+}
+
+export interface AdminCVsKPI {
+  total_cvs: number;
+  completed_cvs: number;
+  failed_cvs: number;
+  processing_cvs: number;
+  completed_rate_pct: number;
+}
+
+export interface AdminJobsKPI {
+  total_jobs: number;
+  active_jobs: number;
+  hidden_jobs: number;
+  expired_jobs: number;
+  salaried_jobs: number;
+  negotiable_jobs: number;
+  remote_jobs: number;
+}
+
+export interface AdminAITelemetrySummary {
+  enabled: boolean;
+  total_tokens?: number | null;
+  avg_latency_ms?: number | null;
+  p95_latency_ms?: number | null;
+  error_rate_pct?: number | null;
+}
+
+export interface AdminAIActivityKPI {
+  total_threads: number;
+  messages_in_window: number;
+  active_chat_users_in_window: number;
+  telemetry: AdminAITelemetrySummary;
+}
+
+export interface AdminTrendPoint {
+  date: string;
+  new_users: number;
+  cv_uploads: number;
+  cv_failed: number;
+  chat_messages: number;
+}
+
+export interface AdminSystemErrorPreview {
+  id: string;
+  level: string;
+  service: string;
+  message: string;
+  request_id?: string | null;
+  created_at: string;
+}
+
+export interface AdminFailedCVPreview {
+  id: string;
+  user_id: string;
+  user_email?: string | null;
+  file_name: string;
+  file_type: string;
+  file_size: number;
+  status: string;
+  created_at: string;
+}
+
+export interface AdminDashboardOverviewResponse {
+  window_days: number;
+  generated_at: string;
+  kpis: {
+    users: AdminUsersKPI;
+    cvs: AdminCVsKPI;
+    jobs: AdminJobsKPI;
+    ai_activity: AdminAIActivityKPI;
+  };
+  trends: AdminTrendPoint[];
+  alerts: {
+    pending_ai_skills_count: number;
+    recent_system_errors: AdminSystemErrorPreview[];
+    recent_failed_cvs: AdminFailedCVPreview[];
+  };
+}
+
+export interface AdminUserListItem {
+  id: string;
+  email: string;
+  full_name?: string | null;
+  role: 'USER' | 'ADMIN' | string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+  cv_count: number;
+  saved_jobs_count: number;
+  chat_threads_count: number;
+}
+
+export interface AdminUserListResponse {
+  items: AdminUserListItem[];
+  total_items: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
+
+export interface AdminUserMetrics {
+  cv_count: number;
+  failed_cv_count: number;
+  saved_jobs_count: number;
+  chat_threads_count: number;
+  chat_messages_30d: number;
+  has_profile_skills: boolean;
+  active_sessions_count: number;
+}
+
+export interface AdminAuditLogSummary {
+  id: string;
+  admin_user_id?: string | null;
+  admin_email?: string | null;
+  action: string;
+  before_state?: Record<string, unknown> | null;
+  after_state?: Record<string, unknown> | null;
+  ip_address?: string | null;
+  request_id?: string | null;
+  created_at: string;
+}
+
+export interface AdminUserDetailResponse {
+  id: string;
+  email: string;
+  full_name?: string | null;
+  role: 'USER' | 'ADMIN' | string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+  metrics: AdminUserMetrics;
+  recent_audit_logs: AdminAuditLogSummary[];
+}
+
+export interface AdminUserMutationResponse {
+  user: AdminUserListItem;
+  message: string;
+  revoked_sessions_count: number;
 }

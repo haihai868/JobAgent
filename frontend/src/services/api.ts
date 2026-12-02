@@ -1,5 +1,9 @@
 import { apiFetch, tokenStorage } from './apiClient';
 import type {
+  AdminDashboardOverviewResponse,
+  AdminUserDetailResponse,
+  AdminUserListResponse,
+  AdminUserMutationResponse,
   AgentMemoryResponse,
   CandidateProfileResponse,
   CandidateProfileUpdate,
@@ -228,5 +232,56 @@ export const agentApi = {
       `/agent/threads/${encodeURIComponent(threadId)}`,
       { method: 'DELETE' },
     );
+  },
+};
+
+export const adminApi = {
+  getDashboardOverview(days: 7 | 30 = 7): Promise<AdminDashboardOverviewResponse> {
+    return apiFetch<AdminDashboardOverviewResponse>(`/admin/dashboard/overview?days=${days}`);
+  },
+
+  listUsers(params?: {
+    page?: number;
+    pageSize?: number;
+    search?: string;
+    role?: 'USER' | 'ADMIN' | '';
+    isActive?: 'all' | 'active' | 'locked';
+    sortBy?: 'created_at' | 'email' | 'role';
+    sortOrder?: 'asc' | 'desc';
+  }): Promise<AdminUserListResponse> {
+    const sp = new URLSearchParams();
+    sp.set('page', String(params?.page || 1));
+    sp.set('page_size', String(params?.pageSize || 20));
+    if (params?.search?.trim()) sp.set('search', params.search.trim());
+    if (params?.role) sp.set('role', params.role);
+    if (params?.isActive === 'active') sp.set('is_active', 'true');
+    if (params?.isActive === 'locked') sp.set('is_active', 'false');
+    if (params?.sortBy) sp.set('sort_by', params.sortBy);
+    if (params?.sortOrder) sp.set('sort_order', params.sortOrder);
+    return apiFetch<AdminUserListResponse>(`/admin/users?${sp.toString()}`);
+  },
+
+  getUserDetail(userId: string): Promise<AdminUserDetailResponse> {
+    return apiFetch<AdminUserDetailResponse>(`/admin/users/${encodeURIComponent(userId)}`);
+  },
+
+  updateUserStatus(
+    userId: string,
+    payload: { is_active: boolean; reason?: string | null },
+  ): Promise<AdminUserMutationResponse> {
+    return apiFetch<AdminUserMutationResponse>(`/admin/users/${encodeURIComponent(userId)}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateUserRole(
+    userId: string,
+    payload: { role: 'USER' | 'ADMIN'; reason?: string | null },
+  ): Promise<AdminUserMutationResponse> {
+    return apiFetch<AdminUserMutationResponse>(`/admin/users/${encodeURIComponent(userId)}/role`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
   },
 };

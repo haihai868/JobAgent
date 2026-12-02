@@ -69,7 +69,7 @@ def test_config_anchoring_env_example_and_requirements_hygiene():
 
 
 def test_alembic_baseline_upgrade_and_downgrade(tmp_path):
-    """IMP-48/IMP-49: Alembic baseline upgrades all 12 tables and downgrades cleanly."""
+    """IMP-48/IMP-49/IMP-35: Alembic upgrades all 15 tables (including salary + admin foundation) and downgrades cleanly."""
     db_file = tmp_path / "alembic_smoke.db"
     db_url = f"sqlite:///{db_file.as_posix()}"
 
@@ -96,10 +96,15 @@ def test_alembic_baseline_upgrade_and_downgrade(tmp_path):
             "conversation_threads",
             "conversation_messages",
             "refresh_tokens",
+            "audit_logs",
+            "system_logs",
+            "system_configs",
         }
         assert expected_tables.issubset(tables)
         job_cols = {c["name"] for c in insp.get_columns("jobs")}
-        assert {"role_id", "canonical_skills", "retrieved_at"}.issubset(job_cols)
+        assert {"role_id", "canonical_skills", "retrieved_at", "salary_min", "salary_max", "salary_currency"}.issubset(job_cols)
+        user_cols = {c["name"] for c in insp.get_columns("users")}
+        assert "role" in user_cols
     finally:
         eng.dispose()
 

@@ -1,5 +1,5 @@
 from app.core.database import Base
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.models.cv import CV
 from app.models.profile import CandidateProfile
 from app.models.job import Job
@@ -8,10 +8,12 @@ from app.models.notification import Notification
 from app.models.taxonomy import TaxonomySkill, TaxonomyAlias, TaxonomyRole
 from app.models.chat_history import ConversationThread, ConversationMessage
 from app.models.refresh_token import RefreshToken
+from app.models.admin import AuditLog, SystemLog, SystemConfig
 
 __all__ = [
     "Base",
     "User",
+    "UserRole",
     "CV",
     "CandidateProfile",
     "Job",
@@ -23,4 +25,7 @@ __all__ = [
     "ConversationThread",
     "ConversationMessage",
     "RefreshToken",
+    "AuditLog",
+    "SystemLog",
+    "SystemConfig",
 ]

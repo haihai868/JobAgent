@@ -3,7 +3,7 @@ import uuid
 from typing import Optional
 from sqlalchemy.orm import Session
 from app.core.exceptions import BadRequestError, ForbiddenError, UnauthorizedError
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.models.profile import CandidateProfile
 from app.models.refresh_token import RefreshToken
 from app.schemas.auth import UserRegisterRequest, TokenResponse
@@ -26,12 +26,13 @@ class AuthService:
         if existing_user:
             raise BadRequestError("Email is already in use. Please log in or choose a different email.")
 
-        # Create new user
+        # Create new user (strictly pin USER role to prevent privilege escalation)
         user = User(
             email=normalized_email,
             password_hash=get_password_hash(request.password),
             full_name=request.full_name,
-            is_active=True
+            role=UserRole.USER.value,
+            is_active=True,
         )
         db.add(user)
         db.flush()  # Generate user id

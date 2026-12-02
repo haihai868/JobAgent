@@ -335,8 +335,7 @@ def test_golden_datasets_schema_and_referential_integrity():
             assert t["user_query"].strip()
             for ext_id in t.get("expected_job_external_ids") or []:
                 assert ext_id in jobs_by_ext, f"Unknown ext_id {ext_id} in {c['id']}"
-            if t.get("active_job_id"):
-                assert t["active_job_id"] in jobs_by_ext.values(), f"Unknown active_job_id in {c['id']}"
+            assert "active_job_id" not in t, f"Unexpected active_job_id in {c['id']} (search_ctx-only policy)"
 
     # 2. golden_match_gap_eval.json (40 pairs with blind human-label placeholders)
     mg_data = json.loads((DATA_DIR / "golden_match_gap_eval.json").read_text(encoding="utf-8"))

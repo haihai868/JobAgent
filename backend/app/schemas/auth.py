@@ -53,6 +53,7 @@ class UserResponse(BaseModel):
     id: uuid.UUID
     email: EmailStr
     full_name: Optional[str] = None
+    role: str = "USER"
     is_active: bool
     created_at: datetime
 
