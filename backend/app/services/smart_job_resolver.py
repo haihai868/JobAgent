@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.models.job import Job
+from app.models.job import Job, JobStatus
 from app.models.saved_job import SavedJob
 from app.services.job_service import JobService
 
@@ -200,7 +200,13 @@ class SmartJobResolver:
                 return saved_jobs, "saved"
 
         JobService._seed_initial_jobs_if_empty(db)
-        random_jobs = db.query(Job).order_by(func.random()).limit(limit).all()
+        random_jobs = (
+            db.query(Job)
+            .filter(Job.status == JobStatus.ACTIVE.value)
+            .order_by(func.random())
+            .limit(limit)
+            .all()
+        )
         return random_jobs, "random"
 
     @classmethod

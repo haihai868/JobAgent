@@ -1,8 +1,20 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import Column, String, Integer, DateTime, ForeignKey, Uuid
+from enum import Enum
+from sqlalchemy import Column, String, Integer, Text, DateTime, ForeignKey, Uuid
 from sqlalchemy.orm import relationship
 from app.core.database import Base
+
+
+class CVErrorCode(str, Enum):
+    FILE_NOT_FOUND = "FILE_NOT_FOUND"
+    UNSUPPORTED_FORMAT = "UNSUPPORTED_FORMAT"
+    PDF_ENCRYPTED = "PDF_ENCRYPTED"
+    CORRUPT_PDF = "CORRUPT_PDF"
+    CORRUPT_DOCX = "CORRUPT_DOCX"
+    LLM_TIMEOUT = "LLM_TIMEOUT"
+    EXTRACTION_ERROR = "EXTRACTION_ERROR"
+    PARSE_ERROR = "PARSE_ERROR"
 
 
 class CV(Base):
@@ -22,6 +34,10 @@ class CV(Base):
     file_type = Column(String(50), nullable=False)  # pdf, docx
     file_size = Column(Integer, nullable=False)     # bytes
     status = Column(String(50), default="UPLOADED", nullable=False)  # UPLOADED, PROCESSING, COMPLETED, FAILED
+    error_code = Column(String(64), nullable=True, index=True)
+    error_message = Column(Text, nullable=True)
+    retry_count = Column(Integer, default=0, server_default="0", nullable=False)
+    processing_duration_ms = Column(Integer, nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
 

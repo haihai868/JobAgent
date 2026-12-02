@@ -1,5 +1,5 @@
 import React from 'react';
-import { Banknote, Bookmark, BookmarkCheck, ExternalLink, MapPin, Briefcase, X } from 'lucide-react';
+import { Banknote, Bookmark, BookmarkCheck, Clock, ExternalLink, MapPin, Briefcase, X } from 'lucide-react';
 import type { JobDetailResponse } from '../../types/api';
 
 interface JobDetailSlideOverProps {
@@ -61,6 +61,17 @@ export const JobDetailSlideOver: React.FC<JobDetailSlideOverProps> = ({
                   </span>
                 )}
                 {job.is_remote && <span className="badge badge-accent">Làm việc từ xa (Remote)</span>}
+                {job.expires_at && (() => {
+                  const expDate = new Date(job.expires_at);
+                  const isExpired = !Number.isNaN(expDate.getTime()) && expDate.getTime() < Date.now();
+                  return (
+                    <span className={isExpired ? 'badge badge-amber' : 'badge'}>
+                      <Clock size={12} />
+                      {isExpired ? 'Đã hết hạn: ' : 'Hạn ứng tuyển: '}
+                      {expDate.toLocaleDateString('vi-VN')}
+                    </span>
+                  );
+                })()}
               </div>
 
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>

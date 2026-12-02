@@ -58,6 +58,7 @@ class JobItemResponse(BaseModel):
     source: str
     url: Optional[str] = None
     published_at: Optional[datetime] = None
+    expires_at: Optional[datetime] = None
     is_saved: bool = False
 
     model_config = ConfigDict(from_attributes=True)
@@ -113,6 +114,7 @@ class JobDetailResponse(BaseModel):
     source: str
     url: Optional[str] = None
     published_at: Optional[datetime] = None
+    expires_at: Optional[datetime] = None
     is_saved: bool = False
 
     model_config = ConfigDict(from_attributes=True)

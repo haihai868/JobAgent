@@ -102,7 +102,25 @@ def test_alembic_baseline_upgrade_and_downgrade(tmp_path):
         }
         assert expected_tables.issubset(tables)
         job_cols = {c["name"] for c in insp.get_columns("jobs")}
-        assert {"role_id", "canonical_skills", "retrieved_at", "salary_min", "salary_max", "salary_currency"}.issubset(job_cols)
+        assert {
+            "role_id",
+            "canonical_skills",
+            "retrieved_at",
+            "salary_min",
+            "salary_max",
+            "salary_currency",
+            "status",
+            "expires_at",
+            "canonical_hash",
+            "duplicate_of_id",
+        }.issubset(job_cols)
+        cv_cols = {c["name"] for c in insp.get_columns("cvs")}
+        assert {
+            "error_code",
+            "error_message",
+            "retry_count",
+            "processing_duration_ms",
+        }.issubset(cv_cols)
         user_cols = {c["name"] for c in insp.get_columns("users")}
         assert "role" in user_cols
     finally:

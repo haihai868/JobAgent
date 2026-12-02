@@ -7,6 +7,7 @@ import {
   Building2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Eye,
   FileText,
   Globe,
@@ -555,6 +556,20 @@ export const JobsView: React.FC<JobsViewProps> = ({
                       {job.employment_type}
                     </span>
                   )}
+                  {job.expires_at && (() => {
+                    const expDate = new Date(job.expires_at);
+                    const isExpired = !Number.isNaN(expDate.getTime()) && expDate.getTime() < Date.now();
+                    return (
+                      <span
+                        className={isExpired ? 'badge badge-amber' : 'job-meta-item'}
+                        style={isExpired ? { fontSize: 11.5 } : undefined}
+                      >
+                        <Clock size={12} />
+                        {isExpired ? 'Hết hạn: ' : 'Hạn: '}
+                        {expDate.toLocaleDateString('vi-VN')}
+                      </span>
+                    );
+                  })()}
                 </div>
 
                 {job.required_skills.length > 0 && (

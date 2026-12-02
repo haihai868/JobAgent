@@ -446,6 +446,7 @@ export function App() {
       source: job.source,
       url: job.url,
       published_at: job.published_at,
+      expires_at: job.expires_at,
       is_saved: job.is_saved,
     };
 

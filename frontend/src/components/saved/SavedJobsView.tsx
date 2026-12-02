@@ -4,6 +4,7 @@ import {
   Bookmark,
   Briefcase,
   Calendar,
+  Clock,
   FileText,
   MapPin,
   Scale,
@@ -175,6 +176,20 @@ export const SavedJobsView: React.FC<SavedJobsViewProps> = ({
                     <Calendar size={12} />
                     Đã lưu {new Date(item.saved_at).toLocaleDateString('vi-VN')}
                   </span>
+                  {j.expires_at && (() => {
+                    const expDate = new Date(j.expires_at);
+                    const isExpired = !Number.isNaN(expDate.getTime()) && expDate.getTime() < Date.now();
+                    return (
+                      <span
+                        className={isExpired ? 'badge badge-amber' : 'job-meta-item'}
+                        style={isExpired ? { fontSize: 11.5 } : undefined}
+                      >
+                        <Clock size={12} />
+                        {isExpired ? 'Hết hạn: ' : 'Hạn: '}
+                        {expDate.toLocaleDateString('vi-VN')}
+                      </span>
+                    );
+                  })()}
                 </div>
 
                 <input

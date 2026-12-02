@@ -63,8 +63,15 @@ class AdminDashboardService:
         processing_cvs = cv_by_status.get("PROCESSING", 0) + cv_by_status.get("UPLOADED", 0)
         completed_rate_pct = round((completed_cvs / total_cvs) * 100.0, 1) if total_cvs > 0 else 100.0
 
-        # 3. Jobs KPIs (forward-compatible with IMP-37 status lifecycle)
-        total_jobs = db.query(func.count(Job.id)).scalar() or 0
+        # 3. Jobs KPIs (live lifecycle counts from IMP-37)
+        job_status_rows = (
+            db.query(Job.status, func.count(Job.id)).group_by(Job.status).all()
+        )
+        job_by_status: Dict[str, int] = {(row[0] or "ACTIVE").upper(): int(row[1]) for row in job_status_rows}
+        total_jobs = sum(job_by_status.values())
+        active_jobs = job_by_status.get("ACTIVE", 0)
+        hidden_jobs = job_by_status.get("HIDDEN", 0)
+        expired_jobs = job_by_status.get("EXPIRED", 0)
         salaried_jobs = (
             db.query(func.count(Job.id))
             .filter(or_(Job.salary_min.isnot(None), Job.salary_max.isnot(None)))
@@ -175,6 +182,9 @@ class AdminDashboardService:
                 file_type=cv_obj.file_type,
                 file_size=cv_obj.file_size,
                 status=cv_obj.status,
+                error_code=cv_obj.error_code,
+                error_message=cv_obj.error_message,
+                retry_count=int(cv_obj.retry_count or 0),
                 created_at=cv_obj.created_at,
             )
             for cv_obj, email in recent_failed_cv_rows
@@ -200,9 +210,9 @@ class AdminDashboardService:
                 ),
                 jobs=AdminJobsKPI(
                     total_jobs=total_jobs,
-                    active_jobs=total_jobs,
-                    hidden_jobs=0,
-                    expired_jobs=0,
+                    active_jobs=active_jobs,
+                    hidden_jobs=hidden_jobs,
+                    expired_jobs=expired_jobs,
                     salaried_jobs=salaried_jobs,
                     negotiable_jobs=negotiable_jobs,
                     remote_jobs=remote_jobs,

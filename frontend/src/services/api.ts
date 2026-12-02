@@ -1,6 +1,19 @@
 import { apiFetch, tokenStorage } from './apiClient';
 import type {
+  AdminCVBatchRetryResponse,
+  AdminCVListResponse,
+  AdminCVRetryResponse,
   AdminDashboardOverviewResponse,
+  AdminJobBulkImportResponse,
+  AdminJobDeleteResponse,
+  AdminJobDuplicateGroupsResponse,
+  AdminJobExpireOverdueResponse,
+  AdminJobItem,
+  AdminJobListResponse,
+  AdminJobMergeResponse,
+  AdminJobStatus,
+  AdminJobUpsertPayload,
+  AdminMutableJobStatus,
   AdminUserDetailResponse,
   AdminUserListResponse,
   AdminUserMutationResponse,
@@ -282,6 +295,142 @@ export const adminApi = {
     return apiFetch<AdminUserMutationResponse>(`/admin/users/${encodeURIComponent(userId)}/role`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
+    });
+  },
+
+  // --- IMP-37: Admin Jobs ---
+  listJobs(params?: {
+    page?: number;
+    pageSize?: number;
+    search?: string;
+    status?: AdminJobStatus | '';
+    source?: string;
+    isRemote?: 'all' | 'remote' | 'onsite';
+    salaryCurrency?: 'VND' | 'USD' | '';
+    hasSalary?: 'all' | 'yes' | 'no';
+    sortBy?: 'created_at' | 'title' | 'salary_max';
+    sortOrder?: 'asc' | 'desc';
+  }): Promise<AdminJobListResponse> {
+    const sp = new URLSearchParams();
+    sp.set('page', String(params?.page || 1));
+    sp.set('page_size', String(params?.pageSize || 15));
+    if (params?.search?.trim()) sp.set('search', params.search.trim());
+    if (params?.status) sp.set('status', params.status);
+    if (params?.source?.trim()) sp.set('source', params.source.trim());
+    if (params?.isRemote === 'remote') sp.set('is_remote', 'true');
+    if (params?.isRemote === 'onsite') sp.set('is_remote', 'false');
+    if (params?.salaryCurrency) sp.set('salary_currency', params.salaryCurrency);
+    if (params?.hasSalary === 'yes') sp.set('has_salary', 'true');
+    if (params?.hasSalary === 'no') sp.set('has_salary', 'false');
+    if (params?.sortBy) sp.set('sort_by', params.sortBy);
+    if (params?.sortOrder) sp.set('sort_order', params.sortOrder);
+    return apiFetch<AdminJobListResponse>(`/admin/jobs?${sp.toString()}`);
+  },
+
+  createJob(payload: AdminJobUpsertPayload): Promise<AdminJobItem> {
+    return apiFetch<AdminJobItem>('/admin/jobs', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateJob(jobId: string, payload: AdminJobUpsertPayload): Promise<AdminJobItem> {
+    return apiFetch<AdminJobItem>(`/admin/jobs/${encodeURIComponent(jobId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateJobStatus(
+    jobId: string,
+    payload: { status: AdminMutableJobStatus; reason?: string | null },
+  ): Promise<AdminJobItem> {
+    return apiFetch<AdminJobItem>(`/admin/jobs/${encodeURIComponent(jobId)}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteJob(jobId: string): Promise<AdminJobDeleteResponse> {
+    return apiFetch<AdminJobDeleteResponse>(`/admin/jobs/${encodeURIComponent(jobId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  expireOverdueJobs(): Promise<AdminJobExpireOverdueResponse> {
+    return apiFetch<AdminJobExpireOverdueResponse>('/admin/jobs/expire-overdue', {
+      method: 'POST',
+    });
+  },
+
+  bulkImportJobs(payload: {
+    items?: Array<Record<string, unknown>>;
+    csv_content?: string;
+    on_duplicate: 'skip' | 'update';
+  }): Promise<AdminJobBulkImportResponse> {
+    return apiFetch<AdminJobBulkImportResponse>('/admin/jobs/bulk-import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  listDuplicateJobs(): Promise<AdminJobDuplicateGroupsResponse> {
+    return apiFetch<AdminJobDuplicateGroupsResponse>('/admin/jobs/duplicates');
+  },
+
+  mergeDuplicateJobs(payload: {
+    primary_job_id: string;
+    duplicate_job_ids: string[];
+    reason?: string | null;
+  }): Promise<AdminJobMergeResponse> {
+    return apiFetch<AdminJobMergeResponse>('/admin/jobs/merge-duplicates', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // --- IMP-38: Admin CVs ---
+  listCvs(params?: {
+    page?: number;
+    pageSize?: number;
+    search?: string;
+    status?: string;
+    fileType?: '' | 'pdf' | 'docx';
+    errorCode?: string;
+    sortBy?: 'created_at' | 'file_size' | 'processing_duration_ms' | 'retry_count';
+    sortOrder?: 'asc' | 'desc';
+  }): Promise<AdminCVListResponse> {
+    const sp = new URLSearchParams();
+    sp.set('page', String(params?.page || 1));
+    sp.set('page_size', String(params?.pageSize || 15));
+    if (params?.search?.trim()) sp.set('search', params.search.trim());
+    if (params?.status) sp.set('status', params.status);
+    if (params?.fileType) sp.set('file_type', params.fileType);
+    if (params?.errorCode) sp.set('error_code', params.errorCode);
+    if (params?.sortBy) sp.set('sort_by', params.sortBy);
+    if (params?.sortOrder) sp.set('sort_order', params.sortOrder);
+    return apiFetch<AdminCVListResponse>(`/admin/cvs?${sp.toString()}`);
+  },
+
+  retryCv(cvId: string, reason?: string | null): Promise<AdminCVRetryResponse> {
+    return apiFetch<AdminCVRetryResponse>(`/admin/cvs/${encodeURIComponent(cvId)}/retry`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason || null }),
+    });
+  },
+
+  retryFailedCvs(payload?: {
+    error_code?: string | null;
+    limit?: number;
+    reason?: string | null;
+  }): Promise<AdminCVBatchRetryResponse> {
+    return apiFetch<AdminCVBatchRetryResponse>('/admin/cvs/retry-failed', {
+      method: 'POST',
+      body: JSON.stringify({
+        error_code: payload?.error_code || null,
+        limit: payload?.limit || 50,
+        reason: payload?.reason || null,
+      }),
     });
   },
 };

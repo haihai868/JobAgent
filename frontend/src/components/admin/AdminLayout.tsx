@@ -19,7 +19,9 @@ import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'reac
 import { authApi } from '../../services/api';
 import { tokenStorage } from '../../services/apiClient';
 import type { UserResponse } from '../../types/api';
+import { AdminCVsView } from './AdminCVsView';
 import { AdminDashboardView } from './AdminDashboardView';
+import { AdminJobsView } from './AdminJobsView';
 import { AdminUsersView } from './AdminUsersView';
 
 type ThemeMode = 'light' | 'dark';
@@ -52,16 +54,16 @@ const ADMIN_NAV_ITEMS: AdminNavItem[] = [
   {
     key: 'jobs',
     label: 'Quản lý việc làm',
+    to: '/admin/jobs',
     icon: <Briefcase size={15} />,
     tier: 'core',
-    soon: true,
   },
   {
     key: 'cvs',
     label: 'Xử lý CV',
+    to: '/admin/cvs',
     icon: <FileText size={15} />,
     tier: 'core',
-    soon: true,
   },
   {
     key: 'ai',
@@ -186,7 +188,11 @@ export const AdminPortalRoot: React.FC = () => {
 
   const pageLabel = location.pathname.includes('/admin/users')
     ? 'Quản lý người dùng'
-    : 'Tổng quan hệ thống';
+    : location.pathname.includes('/admin/jobs')
+      ? 'Quản lý việc làm'
+      : location.pathname.includes('/admin/cvs')
+        ? 'Xử lý CV'
+        : 'Tổng quan hệ thống';
 
   const initials = (user.full_name || user.email).slice(0, 2).toUpperCase();
   const coreItems = ADMIN_NAV_ITEMS.filter((i) => i.tier === 'core');
@@ -321,6 +327,8 @@ export const AdminPortalRoot: React.FC = () => {
                 path="users"
                 element={<AdminUsersView currentAdmin={user} onNotify={pushToast} />}
               />
+              <Route path="jobs" element={<AdminJobsView onNotify={pushToast} />} />
+              <Route path="cvs" element={<AdminCVsView onNotify={pushToast} />} />
               <Route path="*" element={<Navigate to="/admin/dashboard" replace />} />
             </Routes>
           </main>

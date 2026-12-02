@@ -1,20 +1,50 @@
 import logging
 import os
+import time
 import uuid
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 from sqlalchemy.orm import Session
 from fastapi import UploadFile
 from app.core.exceptions import AppError, BadRequestError, InternalServerError, NotFoundError
-from app.models.cv import CV
+from app.models.cv import CV, CVErrorCode
 from app.models.profile import CandidateProfile
 from app.core.config import settings
 from app.integrations.document.pdf_parser import PDFParser
 from app.integrations.document.docx_parser import DocxParser
 from app.services.profile_extraction_service import ProfileExtractionService
+from app.services.system_log_service import SystemLogService
 from agent.memory import invalidate_long_term_memory_cache
 
 logger = logging.getLogger(__name__)
+
+
+def classify_cv_parse_exception(exc: Exception, file_type: str) -> Tuple[str, str]:
+    """Map parser runtime exceptions into normalized CVErrorCode + safe technical message."""
+    raw_msg = str(exc).strip() or exc.__class__.__name__
+    lowered = f"{exc.__class__.__name__} {raw_msg}".lower()
+    ftype = (file_type or "").strip().lower().lstrip(".")
+
+    if "encrypt" in lowered or "password" in lowered:
+        code = CVErrorCode.PDF_ENCRYPTED.value
+    elif ftype == "pdf":
+        code = CVErrorCode.CORRUPT_PDF.value
+    elif ftype == "docx":
+        code = CVErrorCode.CORRUPT_DOCX.value
+    else:
+        code = CVErrorCode.PARSE_ERROR.value
+    return code, raw_msg[:1000]
+
+
+def classify_cv_extraction_exception(exc: Exception) -> Tuple[str, str]:
+    """Map LLM/profile extraction exceptions into normalized CVErrorCode + safe message."""
+    raw_msg = str(exc).strip() or exc.__class__.__name__
+    lowered = f"{exc.__class__.__name__} {raw_msg}".lower()
+    if "timeout" in lowered or "timed out" in lowered or "deadline" in lowered:
+        code = CVErrorCode.LLM_TIMEOUT.value
+    else:
+        code = CVErrorCode.EXTRACTION_ERROR.value
+    return code, raw_msg[:1000]
 
 
 def _has_valid_magic_bytes(file_ext: str, header: bytes) -> bool:
@@ -117,51 +147,89 @@ class CVService:
                     pass
             raise
 
-        # 6. Extract text and verify readability of the file
+        # 6. Extract text and verify readability of the file (instrumented for IMP-38)
+        started_at = time.perf_counter()
         if file_ext == ".pdf":
             parser = PDFParser()
         elif file_ext == ".docx":
             parser = DocxParser()
         else:
             parser = None
-            
-        if parser:
-            raw_text = parser.parse(str(destination_path))
-        else:
-            raw_text = None
 
-        if not raw_text:
-            cv_record.status = "COMPLETED"  # Successfully stored even if file is scanned/image-based
+        raw_text: Optional[str] = None
+        parse_failed = False
+
+        if parser:
+            try:
+                raw_text = parser.parse(str(destination_path))
+                cv_record.status = "COMPLETED"
+                cv_record.error_code = None
+                cv_record.error_message = None
+            except Exception as exc:
+                parse_failed = True
+                err_code, err_msg = classify_cv_parse_exception(exc, cv_record.file_type)
+                cv_record.status = "FAILED"
+                cv_record.error_code = err_code
+                cv_record.error_message = err_msg
+                SystemLogService.log_error(
+                    service="cv_parser",
+                    message=f"CV parse failed ({err_code}): {err_msg}",
+                    context={
+                        "cv_id": str(cv_record.id),
+                        "file_type": cv_record.file_type,
+                        "error_code": err_code,
+                    },
+                )
         else:
             cv_record.status = "COMPLETED"
+            cv_record.error_code = None
+            cv_record.error_message = None
 
-        
         # if update_profile true, extract text from cv and update candidate profile
-        if update_profile and raw_text and len(raw_text.strip()) > 20:
-            profile_extraction_service = ProfileExtractionService()
-            extracted = profile_extraction_service.extract(user_id, raw_text, db=db)
-            existing_profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == user_id).first()
-            if existing_profile:
-                if extracted.summary:
-                    existing_profile.summary = extracted.summary
-                if extracted.target_roles:
-                    existing_profile.target_roles = extracted.target_roles
-                if extracted.skills:
-                    existing_profile.skills = extracted.skills
-                if extracted.educations:
-                    existing_profile.educations = extracted.educations
-                if extracted.experiences:
-                    existing_profile.experiences = extracted.experiences
-                if extracted.projects:
-                    existing_profile.projects = extracted.projects
-                if extracted.certifications:
-                    existing_profile.certifications = extracted.certifications
-                if extracted.languages:
-                    existing_profile.languages = extracted.languages
-            else:
-                db.add(extracted)
-            db.commit()
-            invalidate_long_term_memory_cache(str(user_id))
+        if not parse_failed and update_profile and raw_text and len(raw_text.strip()) > 20:
+            try:
+                profile_extraction_service = ProfileExtractionService()
+                extracted = profile_extraction_service.extract(user_id, raw_text, db=db)
+                existing_profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == user_id).first()
+                if existing_profile:
+                    if extracted.summary:
+                        existing_profile.summary = extracted.summary
+                    if extracted.target_roles:
+                        existing_profile.target_roles = extracted.target_roles
+                    if extracted.skills:
+                        existing_profile.skills = extracted.skills
+                    if extracted.educations:
+                        existing_profile.educations = extracted.educations
+                    if extracted.experiences:
+                        existing_profile.experiences = extracted.experiences
+                    if extracted.projects:
+                        existing_profile.projects = extracted.projects
+                    if extracted.certifications:
+                        existing_profile.certifications = extracted.certifications
+                    if extracted.languages:
+                        existing_profile.languages = extracted.languages
+                else:
+                    db.add(extracted)
+                db.commit()
+                invalidate_long_term_memory_cache(str(user_id))
+            except Exception as exc:
+                db.rollback()
+                err_code, err_msg = classify_cv_extraction_exception(exc)
+                cv_record = db.query(CV).filter(CV.id == cv_record.id).first() or cv_record
+                cv_record.status = "FAILED"
+                cv_record.error_code = err_code
+                cv_record.error_message = err_msg
+                SystemLogService.log_error(
+                    service="cv_parser",
+                    message=f"CV profile extraction failed ({err_code}): {err_msg}",
+                    context={
+                        "cv_id": str(cv_record.id),
+                        "file_type": cv_record.file_type,
+                        "error_code": err_code,
+                    },
+                )
+
+        cv_record.processing_duration_ms = max(1, int((time.perf_counter() - started_at) * 1000))
 
         try:
             from app.services.notification_service import NotificationService

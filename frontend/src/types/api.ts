@@ -142,6 +142,7 @@ export interface JobItemResponse {
   source: string;
   url?: string | null;
   published_at?: string | null;
+  expires_at?: string | null;
   is_saved: boolean;
 }
 
@@ -171,6 +172,7 @@ export interface JobDetailResponse {
   source: string;
   url?: string | null;
   published_at?: string | null;
+  expires_at?: string | null;
   is_saved: boolean;
 }
 
@@ -495,6 +497,9 @@ export interface AdminFailedCVPreview {
   file_type: string;
   file_size: number;
   status: string;
+  error_code?: string | null;
+  error_message?: string | null;
+  retry_count?: number;
   created_at: string;
 }
 
@@ -574,4 +579,191 @@ export interface AdminUserMutationResponse {
   user: AdminUserListItem;
   message: string;
   revoked_sessions_count: number;
+}
+
+// ==============================================================================
+// Admin Jobs Management Types (IMP-37)
+// ==============================================================================
+
+export type AdminJobStatus = 'ACTIVE' | 'HIDDEN' | 'EXPIRED' | 'DUPLICATE';
+export type AdminMutableJobStatus = 'ACTIVE' | 'HIDDEN' | 'EXPIRED';
+
+export interface AdminJobItem {
+  id: string;
+  source: string;
+  external_id?: string | null;
+  title: string;
+  company: string;
+  location?: string | null;
+  employment_type?: string | null;
+  is_remote: boolean;
+  salary_min?: number | null;
+  salary_max?: number | null;
+  salary_currency?: 'VND' | 'USD' | string | null;
+  salary_range?: string | null;
+  description?: string | null;
+  required_skills: string[];
+  preferred_skills: string[];
+  experience_requirements: Record<string, unknown>;
+  role_id?: string | null;
+  canonical_skills: string[];
+  status: AdminJobStatus;
+  expires_at?: string | null;
+  canonical_hash?: string | null;
+  duplicate_of_id?: string | null;
+  url?: string | null;
+  saved_count: number;
+  published_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminJobListResponse {
+  items: AdminJobItem[];
+  total_items: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
+
+export interface AdminJobUpsertPayload {
+  title: string;
+  company: string;
+  location?: string | null;
+  employment_type?: string | null;
+  is_remote: boolean;
+  salary_min?: number | null;
+  salary_max?: number | null;
+  salary_currency?: 'VND' | 'USD';
+  description?: string | null;
+  required_skills: string[];
+  preferred_skills: string[];
+  experience_requirements?: Record<string, unknown>;
+  url?: string | null;
+  source: string;
+  external_id?: string | null;
+  status: AdminMutableJobStatus;
+  expires_at?: string | null;
+}
+
+export interface AdminJobDeleteResponse {
+  message: string;
+  deleted_job_id: string;
+  affected_saved_jobs: number;
+}
+
+export interface AdminJobExpireOverdueResponse {
+  expired_count: number;
+  expired_job_ids: string[];
+}
+
+export interface AdminJobBulkImportRowError {
+  row_index: number;
+  title?: string | null;
+  error: string;
+}
+
+export interface AdminJobBulkImportResponse {
+  total_rows: number;
+  created_count: number;
+  updated_count: number;
+  skipped_count: number;
+  errors: AdminJobBulkImportRowError[];
+}
+
+export interface AdminJobDuplicateMember {
+  id: string;
+  title: string;
+  company: string;
+  location?: string | null;
+  source: string;
+  external_id?: string | null;
+  status: string;
+  salary_range?: string | null;
+  has_salary: boolean;
+  skills_count: number;
+  description_length: number;
+  saved_count: number;
+  created_at: string;
+}
+
+export interface AdminJobDuplicateGroup {
+  match_type: 'canonical_hash' | 'external_id';
+  match_key: string;
+  jobs: AdminJobDuplicateMember[];
+}
+
+export interface AdminJobDuplicateGroupsResponse {
+  total_groups: number;
+  groups: AdminJobDuplicateGroup[];
+}
+
+export interface AdminJobMergeResponse {
+  primary_job_id: string;
+  merged_count: number;
+  migrated_saved_jobs: number;
+  deduplicated_saved_jobs: number;
+  message: string;
+}
+
+// ==============================================================================
+// Admin CV Processing & Retry Types (IMP-38)
+// ==============================================================================
+
+export type AdminCVStatus = 'UPLOADED' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
+
+export interface AdminCVSummary {
+  total: number;
+  completed: number;
+  failed: number;
+  processing: number;
+  completed_rate_pct: number;
+  avg_duration_ms?: number | null;
+}
+
+export interface AdminCVItem {
+  id: string;
+  user_id: string;
+  user_email?: string | null;
+  file_name: string;
+  file_type: string;
+  file_size: number;
+  status: AdminCVStatus | string;
+  error_code?: string | null;
+  error_message?: string | null;
+  retry_count: number;
+  processing_duration_ms?: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminCVListResponse {
+  summary: AdminCVSummary;
+  items: AdminCVItem[];
+  total_items: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
+
+export interface AdminCVRetryResponse {
+  cv: AdminCVItem;
+  succeeded: boolean;
+  message: string;
+}
+
+export interface AdminCVBatchRetryItemResult {
+  cv_id: string;
+  file_name: string;
+  succeeded: boolean;
+  status: string;
+  error_code?: string | null;
+}
+
+export interface AdminCVBatchRetryResponse {
+  attempted_count: number;
+  succeeded_count: number;
+  still_failed_count: number;
+  results: AdminCVBatchRetryItemResult[];
+  message: string;
 }

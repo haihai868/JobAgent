@@ -1,9 +1,36 @@
+import hashlib
+import re
+import unicodedata
 import uuid
 from datetime import datetime, timezone
+from enum import Enum
 from typing import Optional
-from sqlalchemy import Column, Integer, String, Text, Boolean, DateTime, Uuid
+from sqlalchemy import Column, Integer, String, Text, Boolean, DateTime, ForeignKey, Uuid
 from sqlalchemy.orm import relationship
 from app.core.database import Base, JsonType
+
+
+class JobStatus(str, Enum):
+    ACTIVE = "ACTIVE"
+    HIDDEN = "HIDDEN"
+    EXPIRED = "EXPIRED"
+    DUPLICATE = "DUPLICATE"
+
+
+def compute_job_canonical_hash(
+    title: Optional[str],
+    company: Optional[str],
+    location: Optional[str],
+) -> str:
+    """Normalize Vietnamese/Unicode whitespace & case, then compute SHA-256 dedup fingerprint."""
+    def _norm(val: Optional[str]) -> str:
+        text = unicodedata.normalize("NFKD", (val or "").strip().lower())
+        text = "".join(ch for ch in text if not unicodedata.combining(ch))
+        text = text.replace("đ", "d")
+        return " ".join(re.findall(r"[a-z0-9]+", text))
+
+    raw_key = f"{_norm(title)}|{_norm(company)}|{_norm(location)}"
+    return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
 
 
 def format_salary_range(
@@ -84,6 +111,23 @@ class Job(Base):
     role_id = Column(String(100), nullable=True, index=True)
     canonical_skills = Column(JsonType, default=list, nullable=False)
 
+    # Lifecycle & Deduplication metadata (IMP-37)
+    status = Column(
+        String(32),
+        nullable=False,
+        default=JobStatus.ACTIVE.value,
+        server_default=JobStatus.ACTIVE.value,
+        index=True,
+    )
+    expires_at = Column(DateTime(timezone=True), nullable=True, index=True)
+    canonical_hash = Column(String(64), nullable=True, index=True)
+    duplicate_of_id = Column(
+        Uuid,
+        ForeignKey("jobs.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
     url = Column(String(1024), nullable=True)
     published_at = Column(DateTime(timezone=True), nullable=True)
     retrieved_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
@@ -96,3 +140,4 @@ class Job(Base):
     @property
     def salary_range(self) -> Optional[str]:
         return format_salary_range(self.salary_min, self.salary_max, self.salary_currency)
+ 

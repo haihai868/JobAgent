@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import or_, and_
 from app.core.exceptions import NotFoundError
 from app.core.config import settings
-from app.models.job import Job
+from app.models.job import Job, JobStatus, compute_job_canonical_hash
 from app.models.saved_job import SavedJob
 from app.models.profile import CandidateProfile
 from app.services.taxonomy_service import TaxonomyService, clean_lookup_key
@@ -153,7 +153,10 @@ class JobService:
                 required_skills=s["required_skills"],
                 preferred_skills=s["preferred_skills"],
             )
-            sample_jobs.append(Job(**s, role_id=role_id, canonical_skills=canon_skills))
+            c_hash = compute_job_canonical_hash(s.get("title"), s.get("company"), s.get("location"))
+            sample_jobs.append(
+                Job(**s, role_id=role_id, canonical_skills=canon_skills, canonical_hash=c_hash)
+            )
 
         db.add_all(sample_jobs)
         db.commit()
@@ -210,14 +213,20 @@ class JobService:
                     existing.salary_max = item["salary_max"]
                 if item.get("salary_currency") and (existing.salary_min is not None or existing.salary_max is not None):
                     existing.salary_currency = item["salary_currency"]
+                existing.canonical_hash = compute_job_canonical_hash(
+                    existing.title, existing.company, existing.location
+                )
                 persisted.append(existing)
             else:
+                title_val = item["title"]
+                company_val = item.get("company") or "Nhà tuyển dụng"
+                location_val = item.get("location")
                 new_job = Job(
                     source=item.get("source") or "Web (Tavily)",
                     external_id=ext_id,
-                    title=item["title"],
-                    company=item.get("company") or "Nhà tuyển dụng",
-                    location=item.get("location"),
+                    title=title_val,
+                    company=company_val,
+                    location=location_val,
                     employment_type=item.get("employment_type") or "Full-time",
                     is_remote=bool(item.get("is_remote", False)),
                     salary_min=item.get("salary_min"),
@@ -229,6 +238,8 @@ class JobService:
                     experience_requirements=item.get("experience_requirements") or {},
                     role_id=item.get("role_id"),
                     canonical_skills=item.get("canonical_skills") or [],
+                    status=JobStatus.ACTIVE.value,
+                    canonical_hash=compute_job_canonical_hash(title_val, company_val, location_val),
                     url=url or None,
                     published_at=now,
                     retrieved_at=now,
@@ -306,6 +317,7 @@ class JobService:
                     source=job.source,
                     url=job.url,
                     published_at=job.published_at,
+                    expires_at=job.expires_at,
                     is_saved=(job.id in saved_job_ids),
                 )
             )
@@ -408,7 +420,7 @@ class JobService:
             raw_skills=skills_filter,
         )
 
-        query = db.query(Job)
+        query = db.query(Job).filter(Job.status == JobStatus.ACTIVE.value)
 
         role_clause = None
         if target_role and target_role.strip():
@@ -552,6 +564,7 @@ class JobService:
             source=job.source,
             url=job.url,
             published_at=job.published_at,
+            expires_at=job.expires_at,
             is_saved=is_saved
         )
 
@@ -560,7 +573,13 @@ class JobService:
         """Retrieve random jobs and check whether they are saved by the user."""
         cls._seed_initial_jobs_if_empty(db)
         
-        jobs = db.query(Job).order_by(func.random()).limit(num_job).all()
+        jobs = (
+            db.query(Job)
+            .filter(Job.status == JobStatus.ACTIVE.value)
+            .order_by(func.random())
+            .limit(num_job)
+            .all()
+        )
 
         saved_job_ids = set(
             db.query(SavedJob.job_id).filter(
@@ -588,6 +607,7 @@ class JobService:
             source=job.source,
             url=job.url,
             published_at=job.published_at,
+            expires_at=job.expires_at,
             is_saved=(job.id in saved_job_ids)
         ) for job in jobs]
 
@@ -697,6 +717,7 @@ class JobService:
                 source=job.source,
                 url=job.url,
                 published_at=job.published_at,
+                expires_at=job.expires_at,
                 is_saved=True
             )
             items.append(

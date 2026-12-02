@@ -164,10 +164,10 @@ export const AdminDashboardView: React.FC = () => {
                   <Briefcase size={15} />
                 </span>
               </div>
-              <div className="overview-kpi-metric">{data.kpis.jobs.total_jobs}</div>
+              <div className="overview-kpi-metric">{data.kpis.jobs.active_jobs}</div>
               <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
-                {data.kpis.jobs.salaried_jobs} có mức lương • {data.kpis.jobs.negotiable_jobs} thỏa thuận •{' '}
-                {data.kpis.jobs.remote_jobs} Remote
+                {data.kpis.jobs.total_jobs} tổng • {data.kpis.jobs.hidden_jobs} ẩn •{' '}
+                {data.kpis.jobs.expired_jobs} hết hạn • {data.kpis.jobs.salaried_jobs} có lương
               </div>
             </div>
 
@@ -358,10 +358,27 @@ export const AdminDashboardView: React.FC = () => {
                           <div style={{ fontSize: 11.5, color: 'var(--color-text-muted)' }}>
                             {cv.user_email || cv.user_id} • {cv.file_type.toUpperCase()} •{' '}
                             {formatDateTime(cv.created_at)}
+                            {typeof cv.retry_count === 'number' && cv.retry_count > 0
+                              ? ` • Đã thử lại ${cv.retry_count} lần`
+                              : ''}
                           </div>
+                          {cv.error_message && (
+                            <div
+                              style={{
+                                fontSize: 11.5,
+                                color: 'var(--color-amber-text)',
+                                marginTop: 2,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {cv.error_message}
+                            </div>
+                          )}
                         </div>
-                        <span className="badge badge-amber" style={{ fontSize: 10.5 }}>
-                          Lỗi xử lý
+                        <span className="badge badge-amber" style={{ fontSize: 10.5, flexShrink: 0 }}>
+                          {cv.error_code || 'Lỗi xử lý'}
                         </span>
                       </div>
                     ))}
