@@ -1,6 +1,7 @@
 import logging
 import re
 import threading
+import time
 import uuid
 from typing import Any, Dict, List, Literal, Optional, Tuple
 from fastapi import BackgroundTasks
@@ -32,7 +33,8 @@ from agent.memory import (
 from app.core.database import use_db_session
 from app.core.exceptions import BadRequestError, ForbiddenError, InternalServerError, UnauthorizedError
 from app.core.text_utils import extract_skill_names
-from app.integrations.llm import is_llm_configured
+from app.integrations.llm import get_active_llm_info, is_llm_configured
+from app.models.ai_log import AIExecutionStatus, AIRouteType
 from app.models.chat_history import ConversationThread
 from app.models.user import User
 from app.schemas.agent import (
@@ -45,6 +47,12 @@ from app.schemas.agent import (
     ThreadDetailResponse,
 )
 from app.schemas.job import JobSearchRequest
+from app.services.ai_telemetry_service import (
+    AITelemetryCallback,
+    AITelemetryService,
+    classify_ai_exception,
+    telemetry_callback_context,
+)
 from app.services.analysis_service import AnalysisService
 from app.services.chat_history_service import ChatHistoryService
 from app.services.job_service import JobService
@@ -684,6 +692,33 @@ class AgentChatService:
             final_answer=f"⚠️ Không nhận diện được lệnh tắt `{cmd_name}`.\n\n{HELP_MESSAGE}"
         )
 
+    @staticmethod
+    def _extract_command_or_intent(query: str) -> str:
+        cleaned = (query or "").strip()
+        if cleaned.startswith("/"):
+            return cleaned.split()[0].lower()[:64]
+        return "natural_chat"
+
+    @staticmethod
+    def _extract_pending_tool_name(state_snapshot: Any) -> Optional[str]:
+        if not state_snapshot:
+            return None
+        tasks = getattr(state_snapshot, "tasks", None) or []
+        if tasks and getattr(tasks[0], "interrupts", None):
+            val = tasks[0].interrupts[0].value
+            if isinstance(val, dict):
+                pa = val.get("pending_action") or val.get("action")
+                if isinstance(pa, dict) and pa.get("tool_name"):
+                    return str(pa["tool_name"])[:64]
+                if val.get("tool_name"):
+                    return str(val["tool_name"])[:64]
+        vals = getattr(state_snapshot, "values", None) or {}
+        if isinstance(vals, dict):
+            staged = vals.get("pending_action")
+            if isinstance(staged, dict) and staged.get("tool_name"):
+                return str(staged["tool_name"])[:64]
+        return None
+
     @classmethod
     def dispatch_chat_turn(
         cls,
@@ -694,15 +729,21 @@ class AgentChatService:
         llm_configured: Optional[bool] = None,
         graph_runner: Any = None,
         stateless_runner: Any = None,
+        telemetry_cb: Optional[AITelemetryCallback] = None,
+        telemetry_meta: Optional[Dict[str, Any]] = None,
     ) -> ChatResponse:
         """Execute a single chat turn via deterministic slash/mock handler or LangGraph."""
+        meta = telemetry_meta if telemetry_meta is not None else {}
         user_id = current_user.id if current_user else None
         thread_id = (
             request.thread_id.strip()
             if (user_id and request.thread_id and request.thread_id.strip())
             else None
         )
-        config = {"configurable": {"thread_id": thread_id}} if (user_id and thread_id) else None
+        config: Optional[Dict[str, Any]] = {"configurable": {"thread_id": thread_id}} if (user_id and thread_id) else None
+        invoke_config: Optional[Dict[str, Any]] = dict(config) if config else {}
+        if telemetry_cb is not None:
+            invoke_config["callbacks"] = [telemetry_cb]
         query = request.query.strip()
         query_lower = query.lower()
 
@@ -710,7 +751,13 @@ class AgentChatService:
             extract_and_save_user_preferences(str(user_id), query)
 
         llm_ready = is_llm_configured() if llm_configured is None else llm_configured
+        meta["llm_ready"] = bool(llm_ready)
         if query.startswith("/") or not llm_ready:
+            meta["route_type"] = (
+                AIRouteType.SLASH.value
+                if query.startswith("/")
+                else (AIRouteType.GRAPH_STATEFUL.value if (user_id and thread_id) else AIRouteType.GRAPH_STATELESS.value)
+            )
             return cls._handle_slash_or_mock_turn(
                 db=db,
                 user_id=user_id,
@@ -721,6 +768,10 @@ class AgentChatService:
 
         runner = graph_runner or graph
         stateless = stateless_runner or stateless_graph
+        meta["route_type"] = (
+            AIRouteType.GRAPH_STATELESS.value if (not user_id or not thread_id) else AIRouteType.GRAPH_STATEFUL.value
+        )
+        prev_msg_count = 0
         try:
             initial_state = {
                 "messages": [HumanMessage(content=query)],
@@ -741,9 +792,11 @@ class AgentChatService:
             }
 
             if not user_id or not thread_id:
-                result = stateless.invoke(initial_state)
+                result = stateless.invoke(initial_state, invoke_config) if invoke_config else stateless.invoke(initial_state)
             else:
                 pre_snapshot = runner.get_state(config)
+                if pre_snapshot and getattr(pre_snapshot, "values", None):
+                    prev_msg_count = len(pre_snapshot.values.get("messages") or [])
                 has_pending_clarify = False
                 if pre_snapshot and getattr(pre_snapshot, "tasks", None):
                     first_task = pre_snapshot.tasks[0]
@@ -757,14 +810,20 @@ class AgentChatService:
                             has_pending_clarify = True
 
                 if has_pending_clarify:
-                    result = runner.invoke(Command(resume=query), config)
+                    result = runner.invoke(Command(resume=query), invoke_config)
                 else:
-                    result = runner.invoke(initial_state, config)
+                    result = runner.invoke(initial_state, invoke_config)
+
+                if telemetry_cb is not None:
+                    telemetry_cb.ingest_graph_result_if_needed(result, prev_msg_count=prev_msg_count)
 
                 state_snapshot = runner.get_state(config)
                 interrupt_response = cls._build_interrupt_chat_response(db, user_id, state_snapshot)
                 if interrupt_response is not None:
                     return interrupt_response
+
+            if telemetry_cb is not None:
+                telemetry_cb.ingest_graph_result_if_needed(result, prev_msg_count=prev_msg_count)
 
             last_msg = result["messages"][-1] if result.get("messages") else None
             answer = last_msg.content if last_msg else "Thao tác đã được hoàn tất."
@@ -790,7 +849,8 @@ class AgentChatService:
                 search_context_jobs=ctx_options,
                 search_context_source=ctx_source,
             )
-        except Exception:
+        except Exception as exc:
+            meta["error"] = exc
             logger.exception(
                 "agent_graph_invoke_failed thread_id=%s user_id=%s query=%s",
                 thread_id,
@@ -850,12 +910,13 @@ class AgentChatService:
         current_user: Optional[User],
         background_tasks: Optional[BackgroundTasks] = None,
         *,
+        request_id: Optional[str] = None,
         llm_configured: Optional[bool] = None,
         graph_runner: Any = None,
         stateless_runner: Any = None,
         history_service: Any = None,
     ) -> ChatResponse:
-        """Orchestrate ownership validation, chat dispatch, history persistence, and post-turn summarization."""
+        """Orchestrate ownership validation, chat dispatch, telemetry capture, history persistence, and summarization."""
         user_id = current_user.id if current_user else None
         effective_thread_id = (
             request.thread_id.strip()
@@ -865,7 +926,11 @@ class AgentChatService:
         if current_user and effective_thread_id:
             assert_thread_access(db, effective_thread_id, current_user)
 
-        with use_db_session(db):
+        started_at = time.perf_counter()
+        telemetry_cb = AITelemetryCallback()
+        telemetry_meta: Dict[str, Any] = {}
+
+        with use_db_session(db), telemetry_callback_context(telemetry_cb):
             response = cls.dispatch_chat_turn(
                 db=db,
                 request=request,
@@ -873,7 +938,70 @@ class AgentChatService:
                 llm_configured=llm_configured,
                 graph_runner=graph_runner,
                 stateless_runner=stateless_runner,
+                telemetry_cb=telemetry_cb,
+                telemetry_meta=telemetry_meta,
             )
+
+        latency_ms = max(1, int((time.perf_counter() - started_at) * 1000))
+        route_type = telemetry_meta.get("route_type") or (
+            AIRouteType.SLASH.value
+            if request.query.strip().startswith("/")
+            else (AIRouteType.GRAPH_STATEFUL.value if (user_id and effective_thread_id) else AIRouteType.GRAPH_STATELESS.value)
+        )
+        active_provider, active_model = get_active_llm_info()
+        llm_ready = bool(telemetry_meta.get("llm_ready"))
+        if telemetry_cb.llm_call_count > 0:
+            logged_provider = active_provider
+            logged_model = telemetry_cb.detected_model or active_model
+        elif route_type == AIRouteType.SLASH.value or not llm_ready:
+            logged_provider = "deterministic"
+            logged_model = None
+        else:
+            logged_provider = active_provider
+            logged_model = telemetry_cb.detected_model or active_model
+
+        captured_err = telemetry_meta.get("error") or telemetry_cb.last_error
+        err_type: Optional[str] = None
+        err_msg: Optional[str] = None
+        hitl_tool_name: Optional[str] = None
+        hitl_decision: Optional[str] = None
+
+        if captured_err is not None:
+            exec_status = AIExecutionStatus.ERROR.value
+            err_type, err_msg = classify_ai_exception(captured_err)
+        elif response.pending_action:
+            exec_status = AIExecutionStatus.INTERRUPTED.value
+            if isinstance(response.pending_action, dict) and response.pending_action.get("tool_name"):
+                hitl_tool_name = str(response.pending_action["tool_name"])[:64]
+            hitl_decision = "PENDING"
+        elif response.clarify_data:
+            exec_status = AIExecutionStatus.INTERRUPTED.value
+        else:
+            exec_status = AIExecutionStatus.SUCCESS.value
+
+        in_tok, out_tok, tot_tok = telemetry_cb.snapshot_tokens()
+        log_id = AITelemetryService.record_log(
+            route_type=route_type,
+            latency_ms=latency_ms,
+            status=exec_status,
+            request_id=request_id,
+            thread_id=effective_thread_id,
+            user_id=user_id,
+            command_or_intent=cls._extract_command_or_intent(request.query),
+            llm_provider=logged_provider,
+            llm_model=logged_model,
+            tool_calls=list(telemetry_cb.tool_calls),
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            total_tokens=tot_tok,
+            error_type=err_type,
+            error_message=err_msg,
+            hitl_tool_name=hitl_tool_name,
+            hitl_decision=hitl_decision,
+            langsmith_run_id=telemetry_cb.root_run_id,
+        )
+        if log_id is not None:
+            response.log_id = str(log_id)
 
         if user_id and effective_thread_id:
             cmd_lower = request.query.strip().lower()
@@ -900,22 +1028,34 @@ class AgentChatService:
         request: ResumeRequest,
         current_user: User,
         *,
+        request_id: Optional[str] = None,
         graph_runner: Any = None,
         write_tool_map: Optional[Dict[str, Any]] = None,
         history_service: Any = None,
     ) -> ResumeResponse:
-        """Verify ownership and resume an interrupted or staged HITL write action."""
+        """Verify ownership and resume an interrupted or staged HITL write action with telemetry capture."""
         assert_thread_access(db, request.thread_id, current_user)
+        started_at = time.perf_counter()
+        telemetry_cb = AITelemetryCallback()
         confirmed = _parse_confirmation(request.resume_value)
         current_user_id = current_user.id
         runner = graph_runner or graph
         tool_map = write_tool_map if write_tool_map is not None else WRITE_DB_TOOL_MAP
-        config = {"configurable": {"thread_id": request.thread_id}}
+        config: Dict[str, Any] = {"configurable": {"thread_id": request.thread_id}}
+        invoke_config: Dict[str, Any] = {
+            "configurable": {"thread_id": request.thread_id},
+            "callbacks": [telemetry_cb],
+        }
         final_answer: Optional[str] = None
+        hitl_tool_name: Optional[str] = None
+        exec_status = AIExecutionStatus.SUCCESS.value
+        err_type: Optional[str] = None
+        err_msg: Optional[str] = None
 
-        with use_db_session(db):
+        with use_db_session(db), telemetry_callback_context(telemetry_cb):
             try:
                 state_snapshot = runner.get_state(config)
+                hitl_tool_name = cls._extract_pending_tool_name(state_snapshot)
                 has_graph_interrupt = bool(
                     state_snapshot
                     and getattr(state_snapshot, "tasks", None)
@@ -923,7 +1063,9 @@ class AgentChatService:
                 )
 
                 if has_graph_interrupt:
-                    res = runner.invoke(Command(resume="yes" if confirmed else "no"), config)
+                    prev_msg_count = len((state_snapshot.values or {}).get("messages") or []) if getattr(state_snapshot, "values", None) else 0
+                    res = runner.invoke(Command(resume="yes" if confirmed else "no"), invoke_config)
+                    telemetry_cb.ingest_graph_result_if_needed(res, prev_msg_count=prev_msg_count)
                     last_msg = res["messages"][-1] if res.get("messages") else None
                     final_answer = (
                         last_msg.content
@@ -953,6 +1095,7 @@ class AgentChatService:
                         else None
                     )
                     if isinstance(staged_pending, dict) and staged_pending.get("tool_name"):
+                        hitl_tool_name = str(staged_pending["tool_name"])[:64]
                         if confirmed:
                             tool_name = str(staged_pending["tool_name"])
                             tool_args = dict(staged_pending.get("args") or {})
@@ -966,14 +1109,25 @@ class AgentChatService:
                                     graph_runner=runner,
                                 )
                                 raise BadRequestError(f"Không hỗ trợ thao tác '{tool_name}'.")
+                            t0 = time.perf_counter()
                             tool_result = tool_fn.invoke(tool_args)
+                            t_ms = max(1, int((time.perf_counter() - t0) * 1000))
+                            t_failed = isinstance(tool_result, dict) and "error" in tool_result
+                            if not telemetry_cb.tool_calls:
+                                telemetry_cb.tool_calls.append(
+                                    {
+                                        "name": tool_name[:64],
+                                        "status": "error" if t_failed else "ok",
+                                        "duration_ms": t_ms,
+                                    }
+                                )
                             cls._update_thread_state(
                                 request.thread_id,
                                 {"pending_action": None},
                                 user_id=current_user_id,
                                 graph_runner=runner,
                             )
-                            if isinstance(tool_result, dict) and "error" in tool_result:
+                            if t_failed:
                                 raise BadRequestError(
                                     f"Không thể hoàn tất thao tác: {tool_result['error']}"
                                 )
@@ -988,13 +1142,70 @@ class AgentChatService:
                             final_answer = "Đã hủy bỏ thao tác theo yêu cầu. Dữ liệu của bạn được giữ nguyên."
                     else:
                         raise BadRequestError("Không có thao tác nào đang chờ xác nhận trong phiên hội thoại này.")
-            except (BadRequestError, InternalServerError):
+            except (BadRequestError, InternalServerError) as exc:
+                exec_status = AIExecutionStatus.ERROR.value
+                err_type, err_msg = classify_ai_exception(exc, is_hitl=True)
+                AITelemetryService.record_log(
+                    route_type=AIRouteType.HITL_RESUME.value,
+                    latency_ms=max(1, int((time.perf_counter() - started_at) * 1000)),
+                    status=exec_status,
+                    request_id=request_id,
+                    thread_id=request.thread_id,
+                    user_id=current_user_id,
+                    command_or_intent=hitl_tool_name or "hitl_resume",
+                    llm_provider="deterministic",
+                    llm_model=None,
+                    tool_calls=list(telemetry_cb.tool_calls),
+                    error_type=err_type,
+                    error_message=err_msg,
+                    hitl_tool_name=hitl_tool_name,
+                    hitl_decision="APPROVED" if confirmed else "CANCELLED",
+                )
                 raise
             except Exception as exc:
+                exec_status = AIExecutionStatus.ERROR.value
+                err_type, err_msg = classify_ai_exception(exc, is_hitl=True)
+                AITelemetryService.record_log(
+                    route_type=AIRouteType.HITL_RESUME.value,
+                    latency_ms=max(1, int((time.perf_counter() - started_at) * 1000)),
+                    status=exec_status,
+                    request_id=request_id,
+                    thread_id=request.thread_id,
+                    user_id=current_user_id,
+                    command_or_intent=hitl_tool_name or "hitl_resume",
+                    llm_provider="deterministic",
+                    llm_model=None,
+                    tool_calls=list(telemetry_cb.tool_calls),
+                    error_type=err_type,
+                    error_message=err_msg,
+                    hitl_tool_name=hitl_tool_name,
+                    hitl_decision="APPROVED" if confirmed else "CANCELLED",
+                )
                 logger.exception("agent_resume_failed thread_id=%s", request.thread_id)
                 raise InternalServerError(
                     "Không thể hoàn tất xác nhận thao tác do lỗi hệ thống. Vui lòng thử lại sau."
                 ) from exc
+
+        active_provider, active_model = get_active_llm_info()
+        in_tok, out_tok, tot_tok = telemetry_cb.snapshot_tokens()
+        resume_log_id = AITelemetryService.record_log(
+            route_type=AIRouteType.HITL_RESUME.value,
+            latency_ms=max(1, int((time.perf_counter() - started_at) * 1000)),
+            status=exec_status,
+            request_id=request_id,
+            thread_id=request.thread_id,
+            user_id=current_user_id,
+            command_or_intent=hitl_tool_name or "hitl_resume",
+            llm_provider=active_provider if telemetry_cb.llm_call_count > 0 else "deterministic",
+            llm_model=(telemetry_cb.detected_model or active_model) if telemetry_cb.llm_call_count > 0 else None,
+            tool_calls=list(telemetry_cb.tool_calls),
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            total_tokens=tot_tok,
+            hitl_tool_name=hitl_tool_name,
+            hitl_decision="APPROVED" if confirmed else "CANCELLED",
+            langsmith_run_id=telemetry_cb.root_run_id,
+        )
 
         hist = history_service or ChatHistoryService
         hist.record_resume(
@@ -1004,7 +1215,10 @@ class AgentChatService:
             confirmed=confirmed,
             final_answer=final_answer,
         )
-        return ResumeResponse(final_answer=final_answer)
+        return ResumeResponse(
+            final_answer=final_answer,
+            log_id=str(resume_log_id) if resume_log_id else None,
+        )
 
     @classmethod
     def get_thread_detail(

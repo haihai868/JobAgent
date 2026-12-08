@@ -296,6 +296,36 @@ def get_llm_model(
         )
 
 
+def get_active_llm_info() -> tuple[str, Optional[str]]:
+    """Return canonical (provider, model_name) for the currently configured LLM runtime."""
+    prov = _canonical_provider(os.getenv("LLM_PROVIDER") or settings.LLM_PROVIDER or "gemini")
+    if prov == "mock":
+        return "mock", None
+    defaults = {
+        "gemini": "gemini-2.5-flash",
+        "openai": "gpt-4o-mini",
+        "openrouter": "google/gemini-2.0-flash-001",
+        "anthropic": "claude-3-5-haiku-latest",
+        "groq": "llama-3.3-70b-versatile",
+        "mistral": "mistral-small-latest",
+        "9router": "gemini/gemini-3.5-flash-lite",
+    }
+    if prov == "9router":
+        model_name = _resolve_model_name(
+            prov,
+            None,
+            None,
+            default_model=defaults["9router"],
+            provider_specific_env_key="NINEROUTER_MODEL",
+            provider_specific_setting=settings.NINEROUTER_MODEL,
+        )
+        return prov, model_name
+    if prov in defaults:
+        model_name = _resolve_model_name(prov, None, None, default_model=defaults[prov])
+        return prov, model_name
+    return prov or "unknown", (os.getenv("LLM_MODEL") or settings.LLM_MODEL or None)
+
+
 def is_llm_configured() -> bool:
     """
     Check if an active LLM provider has its corresponding API key set and is not in mock mode.

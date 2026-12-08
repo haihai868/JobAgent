@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
-EVAL_JOBS_PATH = DATA_DIR / "eval_jobs.json"
+HF_SNAPSHOT_PATH = DATA_DIR / "hf_it_benchmark_snapshot.json"
 TAVILY_FIXTURE_PATH = DATA_DIR / "tavily_web_fixture.json"
 
 
@@ -77,10 +77,16 @@ class FixtureTavilyClient:
         return {"results": results[:max_results]}
 
 
-def load_eval_jobs_spec(path: Path = EVAL_JOBS_PATH) -> List[Dict[str, Any]]:
-    """Read the fixed 18 Eval Jobs specification (14 seed + 4 Taxonomy Trap Jobs)."""
+def load_hf_snapshot(path: Path = HF_SNAPSHOT_PATH) -> Dict[str, Any]:
+    """Read the frozen Hugging Face IT benchmark snapshot JSON."""
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f)
+
+
+def load_eval_jobs_spec(path: Path = HF_SNAPSHOT_PATH) -> List[Dict[str, Any]]:
+    """Read the frozen Hugging Face IT Jobs list from hf_it_benchmark_snapshot.json."""
+    snapshot = load_hf_snapshot(path)
+    return list(snapshot.get("jobs") or [])
 
 
 @dataclass
@@ -144,7 +150,7 @@ class EvalSandbox:
         db.commit()
 
     def reset_and_seed(self, db: Any) -> EvalSandboxState:
-        """Reset mutable DB/memory state and deterministically seed 18 Jobs + 4+1 Personas."""
+        """Reset mutable DB/memory state and deterministically seed HF IT Jobs + 20 HF Personas + 2 system states."""
         from app.models.job import Job
         from app.services.taxonomy_service import TaxonomyService
         from tests.evals.personas import seed_personas

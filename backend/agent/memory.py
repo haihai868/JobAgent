@@ -313,11 +313,11 @@ _ROLE_CATALOG = {
 _PREFERENCE_INTENT_CUES = (
     "mình là", "tôi là", "em là",
     "mình muốn", "tôi muốn", "em muốn",
-    "chỉ muốn", "chỉ tìm", "ưu tiên",
+    "chỉ muốn", "chỉ tìm", "chỉ quan tâm", "chỉ làm", "chỉ nhận", "ưu tiên",
     "kỳ vọng", "mong muốn", "tối thiểu",
     "không thích", "né ", "thích ", "sở thích",
     "lương trên", "lương từ", "trở lên",
-    "i am", "i'm", "i prefer", "i want", "minimum salary", "looking for",
+    "i am", "i'm", "i prefer", "i want", "only interested", "remote only", "minimum salary", "looking for",
 )
 
 

@@ -446,5 +446,21 @@ def test_long_term_memory_cache_and_invalidation(tmp_path, monkeypatch):
     assert call_count == 2
 
 
+def test_implicit_preference_extraction_remote_only_quan_tam(tmp_path):
+    """Verify 'chỉ quan tâm' extracts remote preference while casual 'quan tâm job' does not."""
+    db_file = str(tmp_path / "test_quan_tam.sqlite")
+    store = PersistentLongTermStore(db_path=db_file)
+
+    prefs_1 = extract_and_save_user_preferences(
+        "user_qt_1", "Tôi chỉ quan tâm các việc làm remote hoàn toàn", store=store
+    )
+    assert prefs_1.get("workplace_type") == "Remote"
+
+    prefs_2 = extract_and_save_user_preferences(
+        "user_qt_2", "Tôi quan tâm công việc số 1", store=store
+    )
+    assert prefs_2 == {}
+
+
 
 

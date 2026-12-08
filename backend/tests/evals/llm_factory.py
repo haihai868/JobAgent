@@ -83,7 +83,7 @@ def resolve_eval_models_config() -> EvalModelSelection:
     if explicit_emb_model:
         emb_model = explicit_emb_model
     elif emb_prov == "gemini":
-        emb_model = "models/text-embedding-004"
+        emb_model = "models/gemini-embedding-001"
     else:
         emb_model = "text-embedding-3-small"
 

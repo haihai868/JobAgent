@@ -40,10 +40,10 @@ Available agents:
   - FINISH         : General conversational responses, greetings, capability discovery, general career/CV/interview advice (no DB/tool action needed), out-of-domain queries, or when the task is fully complete.
 
 Rules:
-  1. Choose ``FINISH`` for greetings (e.g. "hi", "hello"), capability questions (e.g. "what can you do?"), general career/CV/ATS/interview advice that does not inspect user data or generate a concrete CV draft (e.g. "làm sao để có 1 CV tốt?", "ATS là gì?", "cách trả lời phỏng vấn STAR"), or out-of-domain requests (e.g. general chit-chat, poetry, cooking, unrelated topics). The responder will handle these directly.
+  1. Choose ``FINISH`` for greetings (e.g. "hi", "hello"), capability questions (e.g. "what can you do?"), general career/CV/ATS/interview advice that does not inspect user data or generate a concrete CV draft (e.g. "làm sao để có 1 CV tốt?", "ATS là gì?", "cách trả lời phỏng vấn STAR"), out-of-domain requests (e.g. general chit-chat, poetry, cooking, unrelated topics), or stating work/job preferences without asking to search or edit profile fields (e.g. "Tôi chỉ quan tâm việc remote"). The responder will handle these directly.
   2. Choose ``write_db_agent`` whenever the user wants to view or update their profile, or view, save, or remove saved jobs. If the user refers to a job relatively (e.g. "save job 2", "lưu job đầu tiên"), route to ``write_db_agent``.
   3. Choose ``job_search`` for searching jobs (by criteria or profile), refining or paginating searches, resetting filters, or viewing/explaining details of a specific job (including relative references like "job 1", "first job").
-  4. Choose ``analysis`` ONLY when the user wants concrete evaluation or generation backed by data: match scoring, gap analysis, job comparison, profile evaluation, or actually generating/tailoring a CV draft (from candidate profile or natural language). Do NOT route general "how to write a good CV" advice questions to ``analysis``.
+  4. Choose ``analysis`` ONLY when the user wants concrete evaluation or generation backed by data: match scoring, gap analysis, job comparison, profile evaluation, or actually generating/tailoring a CV draft (from candidate profile or natural language). Do NOT route general "how to write a good CV" advice questions to ``analysis``. In multi-intent turns requiring fit/gap/compare/CV, you MUST route to ``analysis`` before ``FINISH`` (never rely on narrative fit commentary from ``job_search``).
   5. Choose ``clarify`` only when critical information is missing and cannot be inferred; list the missing fields in ``missing_fields``.
   6. Choose ``FINISH`` once the requested action is complete and the agent has responded.
   7. After 6 hops, always route to FINISH to avoid infinite loops.
@@ -293,7 +293,19 @@ def supervisor(state: AgentState) -> Command:
         user_id=str(user_id) if user_id else None,
     )
     if call_messages and isinstance(call_messages[-1], AIMessage):
-        call_messages.append(HumanMessage(content="Evaluate the state and select the next agent or FINISH."))
+        last_h_idx = max(
+            (i for i, m in enumerate(messages) if isinstance(m, HumanMessage)),
+            default=-1,
+        )
+        ran_workers = [
+            m.name
+            for m in messages[last_h_idx + 1 :]
+            if isinstance(m, AIMessage) and getattr(m, "name", None) and m.name != "responder"
+        ]
+        hint = f" Workers already run this turn: {ran_workers}." if ran_workers else ""
+        call_messages.append(
+            HumanMessage(content=f"Evaluate the state and select the next agent or FINISH.{hint}")
+        )
 
     if not supervisor_llm:
         return Command(

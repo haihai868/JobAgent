@@ -17,6 +17,7 @@ venv/
 backend/jobagent.db
 chat_history.sqlite
 storage/
+backend/tests/evals/reports/
 
 # Frontend dependencies & build artifacts
 node_modules/
@@ -30,7 +31,5 @@ dist/
 
 # Editor & Agent config
 .vscode/
-docs/
 .agents/
-.agents/skills
 ~/ 

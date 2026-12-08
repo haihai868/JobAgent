@@ -1,5 +1,7 @@
 import { apiFetch, tokenStorage } from './apiClient';
 import type {
+  AdminAILogListResponse,
+  AdminAIMetricsResponse,
   AdminCVBatchRetryResponse,
   AdminCVListResponse,
   AdminCVRetryResponse,
@@ -17,6 +19,7 @@ import type {
   AdminUserDetailResponse,
   AdminUserListResponse,
   AdminUserMutationResponse,
+  AgentFeedbackResponse,
   AgentMemoryResponse,
   CandidateProfileResponse,
   CandidateProfileUpdate,
@@ -203,10 +206,21 @@ export const agentApi = {
     });
   },
 
-  resume(threadId: string, resumeValue: boolean): Promise<{ final_answer: string }> {
-    return apiFetch<{ final_answer: string }>('/agent/resume', {
+  resume(threadId: string, resumeValue: boolean): Promise<{ final_answer: string; log_id?: string | null }> {
+    return apiFetch<{ final_answer: string; log_id?: string | null }>('/agent/resume', {
       method: 'POST',
       body: JSON.stringify({ thread_id: threadId, resume_value: resumeValue }),
+    });
+  },
+
+  submitFeedback(payload: {
+    log_id: string;
+    rating: 'UP' | 'DOWN';
+    comment?: string | null;
+  }): Promise<AgentFeedbackResponse> {
+    return apiFetch<AgentFeedbackResponse>('/agent/feedback', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     });
   },
 
@@ -432,5 +446,43 @@ export const adminApi = {
         reason: payload?.reason || null,
       }),
     });
+  },
+
+  // --- IMP-39: Admin AI Monitoring ---
+  getAIMetrics(params?: { days?: 7 | 30; provider?: string }): Promise<AdminAIMetricsResponse> {
+    const sp = new URLSearchParams();
+    sp.set('days', String(params?.days || 7));
+    if (params?.provider?.trim()) sp.set('provider', params.provider.trim());
+    return apiFetch<AdminAIMetricsResponse>(`/admin/ai/metrics?${sp.toString()}`);
+  },
+
+  listAILogs(params?: {
+    page?: number;
+    pageSize?: number;
+    days?: number;
+    status?: string;
+    routeType?: string;
+    llmProvider?: string;
+    errorType?: string;
+    hitlDecision?: string;
+    feedbackRating?: string;
+    search?: string;
+    sortBy?: 'created_at' | 'latency_ms' | 'total_tokens';
+    sortOrder?: 'asc' | 'desc';
+  }): Promise<AdminAILogListResponse> {
+    const sp = new URLSearchParams();
+    sp.set('page', String(params?.page || 1));
+    sp.set('page_size', String(params?.pageSize || 15));
+    if (params?.days) sp.set('days', String(params.days));
+    if (params?.status) sp.set('status', params.status);
+    if (params?.routeType) sp.set('route_type', params.routeType);
+    if (params?.llmProvider) sp.set('llm_provider', params.llmProvider);
+    if (params?.errorType) sp.set('error_type', params.errorType);
+    if (params?.hitlDecision) sp.set('hitl_decision', params.hitlDecision);
+    if (params?.feedbackRating) sp.set('feedback_rating', params.feedbackRating);
+    if (params?.search?.trim()) sp.set('search', params.search.trim());
+    if (params?.sortBy) sp.set('sort_by', params.sortBy);
+    if (params?.sortOrder) sp.set('sort_order', params.sortOrder);
+    return apiFetch<AdminAILogListResponse>(`/admin/ai/logs?${sp.toString()}`);
   },
 };

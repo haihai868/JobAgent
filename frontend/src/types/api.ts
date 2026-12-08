@@ -377,6 +377,15 @@ export interface ChatResponse {
   search_context_jobs?: JobPickerOption[] | null;
   search_context_source?: 'user' | 'cv' | 'saved' | 'random' | null;
   hitl_state?: 'confirmed' | 'cancelled' | null;
+  log_id?: string | null;
+}
+
+export interface AgentFeedbackResponse {
+  log_id: string;
+  rating: 'UP' | 'DOWN';
+  comment?: string | null;
+  feedback_at: string;
+  message: string;
 }
 
 export interface ChatThreadSummary {
@@ -766,4 +775,252 @@ export interface AdminCVBatchRetryResponse {
   still_failed_count: number;
   results: AdminCVBatchRetryItemResult[];
   message: string;
+}
+
+// ==============================================================================
+// Admin AI Telemetry, HITL Analytics & User Feedback Types (IMP-39)
+// ==============================================================================
+
+export interface AgentFeedbackResponse {
+  log_id: string;
+  rating: 'UP' | 'DOWN';
+  comment?: string | null;
+  feedback_at: string;
+  message: string;
+}
+
+export interface AIToolCallMetric {
+  name: string;
+  status: 'ok' | 'error';
+  duration_ms: number;
+}
+
+export interface AdminAIMetricsSummary {
+  total_calls: number;
+  success_calls: number;
+  interrupted_calls: number;
+  error_calls: number;
+  error_rate_pct: number;
+  total_input_tokens: number;
+  total_output_tokens: number;
+  total_tokens: number;
+  avg_latency_ms: number;
+  p50_latency_ms: number;
+  p95_latency_ms: number;
+}
+
+export interface AdminAIProviderStat {
+  provider: string;
+  calls: number;
+  error_calls: number;
+  total_tokens: number;
+  avg_latency_ms: number;
+}
+
+export interface AdminAIRouteStat {
+  route_type: string;
+  calls: number;
+  avg_latency_ms: number;
+}
+
+export interface AdminAIErrorBreakdownItem {
+  error_type: string;
+  count: number;
+}
+
+export interface AdminAIHITLToolStat {
+  tool_name: string;
+  approved: number;
+  cancelled: number;
+}
+
+export interface AdminAIHITLAnalytics {
+  total_decisions: number;
+  approved_count: number;
+  cancelled_count: number;
+  approval_rate_pct: number;
+  by_tool: AdminAIHITLToolStat[];
+}
+
+export interface AdminAIFeedbackAnalytics {
+  total_feedback: number;
+  up_count: number;
+  down_count: number;
+  satisfaction_rate_pct: number;
+}
+
+export interface AdminAIDailyTrendPoint {
+  date: string;
+  calls: number;
+  errors: number;
+  total_tokens: number;
+  avg_latency_ms: number;
+}
+
+export interface AdminAIMetricsResponse {
+  window_days: number;
+  provider_filter?: string | null;
+  generated_at: string;
+  summary: AdminAIMetricsSummary;
+  by_provider: AdminAIProviderStat[];
+  by_route: AdminAIRouteStat[];
+  error_breakdown: AdminAIErrorBreakdownItem[];
+  hitl_analytics: AdminAIHITLAnalytics;
+  feedback_analytics: AdminAIFeedbackAnalytics;
+  daily_trends: AdminAIDailyTrendPoint[];
+}
+
+export interface AdminAILogItem {
+  id: string;
+  request_id?: string | null;
+  thread_id?: string | null;
+  user_id?: string | null;
+  user_email?: string | null;
+  route_type: string;
+  command_or_intent?: string | null;
+  llm_provider?: string | null;
+  llm_model?: string | null;
+  tool_calls: AIToolCallMetric[];
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  total_tokens?: number | null;
+  latency_ms: number;
+  status: string;
+  error_type?: string | null;
+  error_message?: string | null;
+  hitl_tool_name?: string | null;
+  hitl_decision?: string | null;
+  feedback_rating?: 'UP' | 'DOWN' | string | null;
+  feedback_comment?: string | null;
+  feedback_at?: string | null;
+  langsmith_run_url?: string | null;
+  created_at: string;
+}
+
+export interface AdminAILogListResponse {
+  items: AdminAILogItem[];
+  total_items: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
+
+// ==============================================================================
+// Admin AI Monitoring & Telemetry Types (IMP-39)
+// ==============================================================================
+
+export interface AIToolCallMetric {
+  name: string;
+  status: 'ok' | 'error';
+  duration_ms: number;
+}
+
+export interface AdminAIMetricsSummary {
+  total_calls: number;
+  success_calls: number;
+  interrupted_calls: number;
+  error_calls: number;
+  error_rate_pct: number;
+  total_input_tokens: number;
+  total_output_tokens: number;
+  total_tokens: number;
+  avg_latency_ms: number;
+  p50_latency_ms: number;
+  p95_latency_ms: number;
+}
+
+export interface AdminAIProviderStat {
+  provider: string;
+  calls: number;
+  error_calls: number;
+  total_tokens: number;
+  avg_latency_ms: number;
+}
+
+export interface AdminAIRouteStat {
+  route_type: string;
+  calls: number;
+  avg_latency_ms: number;
+}
+
+export interface AdminAIErrorBreakdownItem {
+  error_type: string;
+  count: number;
+}
+
+export interface AdminAIHITLToolStat {
+  tool_name: string;
+  approved: number;
+  cancelled: number;
+}
+
+export interface AdminAIHITLAnalytics {
+  total_decisions: number;
+  approved_count: number;
+  cancelled_count: number;
+  approval_rate_pct: number;
+  by_tool: AdminAIHITLToolStat[];
+}
+
+export interface AdminAIFeedbackAnalytics {
+  total_feedback: number;
+  up_count: number;
+  down_count: number;
+  satisfaction_rate_pct: number;
+}
+
+export interface AdminAIDailyTrendPoint {
+  date: string;
+  calls: number;
+  errors: number;
+  total_tokens: number;
+  avg_latency_ms: number;
+}
+
+export interface AdminAIMetricsResponse {
+  window_days: number;
+  provider_filter?: string | null;
+  generated_at: string;
+  summary: AdminAIMetricsSummary;
+  by_provider: AdminAIProviderStat[];
+  by_route: AdminAIRouteStat[];
+  error_breakdown: AdminAIErrorBreakdownItem[];
+  hitl_analytics: AdminAIHITLAnalytics;
+  feedback_analytics: AdminAIFeedbackAnalytics;
+  daily_trends: AdminAIDailyTrendPoint[];
+}
+
+export interface AdminAILogItem {
+  id: string;
+  request_id?: string | null;
+  thread_id?: string | null;
+  user_id?: string | null;
+  user_email?: string | null;
+  route_type: string;
+  command_or_intent?: string | null;
+  llm_provider?: string | null;
+  llm_model?: string | null;
+  tool_calls: AIToolCallMetric[];
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  total_tokens?: number | null;
+  latency_ms: number;
+  status: string;
+  error_type?: string | null;
+  error_message?: string | null;
+  hitl_tool_name?: string | null;
+  hitl_decision?: string | null;
+  feedback_rating?: 'UP' | 'DOWN' | string | null;
+  feedback_comment?: string | null;
+  feedback_at?: string | null;
+  langsmith_run_url?: string | null;
+  created_at: string;
+}
+
+export interface AdminAILogListResponse {
+  items: AdminAILogItem[];
+  total_items: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
 }

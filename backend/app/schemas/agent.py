@@ -22,6 +22,7 @@ class ChatResponse(BaseModel):
     referenced_job_ids: Optional[List[str]] = None
     search_context_jobs: Optional[List[JobPickerOption]] = None
     search_context_source: Optional[str] = None
+    log_id: Optional[str] = None
 
 
 class ResumeRequest(BaseModel):
@@ -31,6 +32,7 @@ class ResumeRequest(BaseModel):
 
 class ResumeResponse(BaseModel):
     final_answer: str
+    log_id: Optional[str] = None
 
 
 class ThreadSummaryItem(BaseModel):

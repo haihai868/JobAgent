@@ -166,8 +166,8 @@ def test_imp36_dashboard_overview_metrics_trends_and_alerts(client, db_session):
     assert kpis["jobs"]["expired_jobs"] == 0
     assert kpis["ai_activity"]["total_threads"] >= 1
     assert kpis["ai_activity"]["messages_in_window"] >= 1
-    assert kpis["ai_activity"]["telemetry"]["enabled"] is False
-    assert kpis["ai_activity"]["telemetry"]["total_tokens"] is None
+    assert kpis["ai_activity"]["telemetry"]["enabled"] is True
+    assert kpis["ai_activity"]["telemetry"]["total_tokens"] is not None
 
     alerts = data7["alerts"]
     assert alerts["pending_ai_skills_count"] >= 1

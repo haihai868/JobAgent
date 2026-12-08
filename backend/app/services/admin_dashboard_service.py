@@ -11,7 +11,6 @@ from app.models.taxonomy import TaxonomySkill
 from app.models.user import User, UserRole
 from app.schemas.admin import (
     AdminAIActivityKPI,
-    AdminAITelemetrySummary,
     AdminCVsKPI,
     AdminDashboardKPIs,
     AdminDashboardOverviewResponse,
@@ -22,6 +21,7 @@ from app.schemas.admin import (
     AdminTrendPoint,
     AdminUsersKPI,
 )
+from app.services.ai_telemetry_service import AITelemetryService
 
 
 def _to_utc_date_key(dt: datetime) -> str:
@@ -221,7 +221,9 @@ class AdminDashboardService:
                     total_threads=total_threads,
                     messages_in_window=messages_in_window,
                     active_chat_users_in_window=active_chat_users_in_window,
-                    telemetry=AdminAITelemetrySummary(enabled=False),
+                    telemetry=AITelemetryService.get_dashboard_telemetry_summary(
+                        db, window_start=window_start
+                    ),
                 ),
             ),
             trends=trends,

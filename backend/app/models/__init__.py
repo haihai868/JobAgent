@@ -9,6 +9,7 @@ from app.models.taxonomy import TaxonomySkill, TaxonomyAlias, TaxonomyRole
 from app.models.chat_history import ConversationThread, ConversationMessage
 from app.models.refresh_token import RefreshToken
 from app.models.admin import AuditLog, SystemLog, SystemConfig
+from app.models.ai_log import AIAgentLog, AIErrorType, AIExecutionStatus, AIRouteType
 
 __all__ = [
     "Base",
@@ -28,4 +29,8 @@ __all__ = [
     "AuditLog",
     "SystemLog",
     "SystemConfig",
+    "AIAgentLog",
+    "AIRouteType",
+    "AIExecutionStatus",
+    "AIErrorType",
 ]

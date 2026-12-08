@@ -451,8 +451,24 @@ class JobService:
         elif explicit_skills_clause is not None:
             query = query.filter(explicit_skills_clause)
 
-        if request.location:
-            loc_term = f"%{request.location.strip()}%"
+        effective_remote = request.remote
+        effective_location = request.location.strip() if request.location else None
+        if effective_location and effective_location.lower() in {
+            "remote",
+            "full remote",
+            "fully remote",
+            "remote hoàn toàn",
+            "làm từ xa",
+            "từ xa",
+            "wfh",
+            "work from home",
+        }:
+            if effective_remote is None:
+                effective_remote = True
+            effective_location = None
+
+        if effective_location:
+            loc_term = f"%{effective_location}%"
             query = query.filter(Job.location.ilike(loc_term))
 
         if request.experience_level:
@@ -463,8 +479,8 @@ class JobService:
         if request.employment_type:
             query = query.filter(Job.employment_type.ilike(f"%{request.employment_type.strip()}%"))
 
-        if request.remote is not None:
-            query = query.filter(Job.is_remote == request.remote)
+        if effective_remote is not None:
+            query = query.filter(Job.is_remote == effective_remote)
 
         if request.min_salary is not None or request.max_salary is not None:
             effective_currency = (request.salary_currency or "VND").strip().upper()

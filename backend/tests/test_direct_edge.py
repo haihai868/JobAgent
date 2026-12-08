@@ -139,3 +139,46 @@ def test_write_db_agent_read_direct_to_responder():
         assert isinstance(cmd, Command)
         assert cmd.goto == "responder"
         assert cmd.update.get("next") == "FINISH"
+
+
+def test_supervisor_multi_intent_passes_ran_workers_hint():
+    """Verify supervisor passes already-ran workers in the current turn when re-evaluating multi-intent."""
+    from agent.agents.supervisor import Route, supervisor
+
+    state: AgentState = {
+        "messages": [
+            HumanMessage(content="Tìm việc Python ở remote rồi đánh giá độ phù hợp với job đầu tiên"),
+            AIMessage(content="Tìm thấy 1 job Python remote.", name="job_search"),
+        ],
+        "user_id": "",
+        "search_ctx": None,
+        "hops": 1,
+        "is_multi_intent": True,
+        "error": None,
+        "missing_fields": [],
+        "next": "supervisor",
+        "pending_action": None,
+        "hitl_confirmed": None,
+        "session_summary": None,
+        "user_preferences": None,
+        "thread_id": "thread-multi-1",
+        "user_query": "Tìm việc Python ở remote rồi đánh giá độ phù hợp với job đầu tiên",
+        "final_answer": None,
+    }
+
+    mock_supervisor_llm = MagicMock()
+    mock_supervisor_llm.invoke.return_value = Route(
+        next="analysis",
+        missing_fields=[],
+        reason="job_search done; need analysis next",
+        is_multi_intent=True,
+    )
+
+    with patch("agent.agents.supervisor.supervisor_llm", mock_supervisor_llm):
+        cmd: Command = supervisor(state)
+
+    assert cmd.goto == "analysis"
+    assert mock_supervisor_llm.invoke.call_count == 1
+    invoked_msgs = mock_supervisor_llm.invoke.call_args[0][0]
+    assert isinstance(invoked_msgs[-1], HumanMessage)
+    assert "Workers already run this turn: ['job_search']" in invoked_msgs[-1].content

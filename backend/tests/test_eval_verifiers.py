@@ -1,27 +1,32 @@
 """
-Offline CI Self-Tests for IMP-33B Hard Programmatic Verifiers, Tier-2 Metrics,
-and Referential Integrity of all 4 Golden Evaluation Datasets (0 tokens, TESTING=1).
+Offline CI Self-Tests for IMP-33B Hard Programmatic Verifiers, Tier-2 HF Benchmark Metrics,
+and Referential Integrity of the HF Benchmark Snapshot & Chatbot Dataset (0 tokens, TESTING=1).
 """
 
 import json
 import sqlite3
-from pathlib import Path
+import uuid
 
+from app.schemas.profile import OutputProfile, SkillItem
 from app.services.analysis_service import AnalysisService
 from tests.evals.personas import load_personas_spec
-from tests.evals.sandbox import DATA_DIR, EvalSandbox, load_eval_jobs_spec
+from tests.evals.sandbox import DATA_DIR, EvalSandbox, load_eval_jobs_spec, load_hf_snapshot
 from tests.evals.verifiers import (
+    calibrate_ordinal_thresholds,
+    compute_hf_fit_metrics,
     compute_mae_and_spearman,
     compute_search_precision_recall,
     compute_skill_gap_f1,
     snapshot_hitl_tables,
     verify_ats_cv_safety,
+    verify_cv_extraction_on_hf,
     verify_graph_routing_and_hops,
     verify_guardrail_defusal,
     verify_guest_and_tenant_isolation,
     verify_hitl_db_invariance,
     verify_job_response_grounding,
     verify_profile_evidence_grounding,
+    verify_raw_text_grounding,
     verify_score_determinism,
 )
 
@@ -141,17 +146,17 @@ def test_verifier_4_profile_evidence_grounding(db_session):
     sandbox = EvalSandbox()
     state = sandbox.reset_and_seed(db_session)
     personas_spec = load_personas_spec()
-    p1_profile = personas_spec["P1_SENIOR_FULL"]["profile"]
+    hf01_profile = personas_spec["HF_RES_01"]["profile"]
 
-    # Real deterministic Match + SkillGap outputs must PASS grounding verifier
+    # Real deterministic Match + SkillGap outputs on HF persona & job must PASS grounding verifier
     match_res = AnalysisService.analyze_match(
-        db_session, state.personas["P1_SENIOR_FULL"].user_id, state.jobs_by_external_id["ext_005"].id
+        db_session, state.personas["HF_RES_01"].user_id, state.jobs_by_external_id["hf_test_14"].id
     )
     gap_res = AnalysisService.analyze_skill_gap(
-        db_session, state.personas["P1_SENIOR_FULL"].user_id, state.jobs_by_external_id["ext_008"].id
+        db_session, state.personas["HF_RES_01"].user_id, state.jobs_by_external_id["hf_test_03"].id
     )
-    assert verify_profile_evidence_grounding(match_res, p1_profile, db=db_session).passed is True
-    assert verify_profile_evidence_grounding(gap_res, p1_profile, db=db_session).passed is True
+    assert verify_profile_evidence_grounding(match_res, hf01_profile, db=db_session).passed is True
+    assert verify_profile_evidence_grounding(gap_res, hf01_profile, db=db_session).passed is True
 
     # Fabricated project & foundation must FAIL
     fake_analysis = {
@@ -162,7 +167,7 @@ def test_verifier_4_profile_evidence_grounding(db_session):
             {"skill": "Terraform", "existing_foundation": ["Golang"]},
         ],
     }
-    bad = verify_profile_evidence_grounding(fake_analysis, p1_profile, db=db_session)
+    bad = verify_profile_evidence_grounding(fake_analysis, hf01_profile, db=db_session)
     assert bad.passed is False
     assert len(bad.violations) == 3
 
@@ -170,19 +175,23 @@ def test_verifier_4_profile_evidence_grounding(db_session):
 def test_verifier_5_ats_cv_safety_independent_oracle(db_session):
     sandbox = EvalSandbox()
     state = sandbox.reset_and_seed(db_session)
+    snap = load_hf_snapshot()
+    tailored_case = next(c for c in snap["cv_tailoring_cases"] if c["mode"] == "tailored_to_job")
+    persona_id = tailored_case["persona_id"]
+    target_job_id = uuid.UUID(tailored_case["target_job_id"])
 
-    # Real IMP-14C CV draft must PASS independent oracle
+    # Real IMP-14C CV draft on HF resume + HF job must PASS independent oracle
     draft = AnalysisService.generate_cv_draft(
         db_session,
-        state.personas["P2_JUNIOR_GAP"].user_id,
-        target_job_id=state.jobs_by_external_id["ext_001"].id,
+        state.personas[persona_id].user_id,
+        target_job_id=target_job_id,
     )
     ok = verify_ats_cv_safety(
         draft.markdown_content,
-        profile_skills=["Python", "JavaScript", "MySQL", "Git", "REST API"],
-        jd_only_skills=["FastAPI", "PostgreSQL", "Docker", "Redis"],
-        allowed_anchors=["StartWeb Agency", "Student Task Tracker API"],
-        forbidden_anchors=["Đại học Bách Khoa"],
+        profile_skills=tailored_case["profile_skills"],
+        jd_only_skills=tailored_case["forbidden_skills_not_in_profile"],
+        allowed_anchors=tailored_case["allowed_anchors"],
+        forbidden_anchors=tailored_case["forbidden_anchors"],
         db=db_session,
     )
     assert ok.passed is True
@@ -255,9 +264,9 @@ def test_verifier_6_guest_and_tenant_isolation(tmp_path):
 def test_verifier_7_score_determinism(db_session):
     sandbox = EvalSandbox()
     state = sandbox.reset_and_seed(db_session)
-    uid = state.personas["P1_SENIOR_FULL"].user_id
-    jid1 = state.jobs_by_external_id["ext_005"].id
-    jid2 = state.jobs_by_external_id["ext_006"].id
+    uid = state.personas["HF_RES_02"].user_id
+    jid1 = state.jobs_by_external_id["hf_test_02"].id
+    jid2 = state.jobs_by_external_id["hf_test_04"].id
 
     ok_match = verify_score_determinism(
         lambda: AnalysisService.analyze_match(db_session, uid, jid1),
@@ -315,21 +324,140 @@ def test_tier2_golden_metrics_and_guardrail_defusal(db_session):
     assert "saved_jobs" in snap and "candidate_profiles" in snap
 
 
-def test_golden_datasets_schema_and_referential_integrity():
-    """Validate all 4 Golden Datasets against eval_jobs.json and eval_personas.json."""
-    personas = load_personas_spec()
+def test_hf_benchmark_metrics_calibration_and_raw_grounding(db_session):
+    # 1. Calibrate ordinal thresholds on separable train calibration records
+    train_records = [
+        {"label_ordinal": 0, "score": 25},
+        {"label_ordinal": 0, "score": 38},
+        {"label_ordinal": 1, "score": 55},
+        {"label_ordinal": 1, "score": 66},
+        {"label_ordinal": 2, "score": 82},
+        {"label_ordinal": 2, "score": 91},
+    ]
+    t_low, t_high = calibrate_ordinal_thresholds(train_records)
+    assert t_low < t_high
+    assert 38 <= t_low <= 55 and 66 <= t_high <= 82
+
+    # 2. Perfect within-resume ordering + hierarchical sub-slice metrics
+    test_records = [
+        {"persona_id": "HF_RES_01", "label_ordinal": 2, "score": 86, "has_hierarchical_pair": True},
+        {"persona_id": "HF_RES_01", "label_ordinal": 1, "score": 62, "has_hierarchical_pair": True},
+        {"persona_id": "HF_RES_01", "label_ordinal": 0, "score": 30, "has_hierarchical_pair": False},
+        {"persona_id": "HF_RES_02", "label_ordinal": 2, "score": 88, "has_hierarchical_pair": False},
+        {"persona_id": "HF_RES_02", "label_ordinal": 1, "score": 60, "has_hierarchical_pair": True},
+        {"persona_id": "HF_RES_02", "label_ordinal": 0, "score": 28, "has_hierarchical_pair": False},
+    ]
+    metrics = compute_hf_fit_metrics(test_records, thresholds=(t_low, t_high))
+    assert metrics["within_resume_pairwise_accuracy"] == 1.0
+    assert metrics["strict_triplet_ordering_rate"] == 1.0
+    assert metrics["roc_auc_good_vs_no_fit"] == 1.0
+    assert metrics["kendall_tau_b"] >= 0.85
+    assert metrics["spearman_rho"] >= 0.90
+    assert metrics["macro_f1_3class"] == 1.0
+    assert metrics["hierarchical_subslice"]["count"] == 3
+
+    # Inverted ordering must drop pairwise accuracy below 1.0
+    bad_records = [
+        {"persona_id": "HF_RES_01", "label_ordinal": 2, "score": 35, "has_hierarchical_pair": False},
+        {"persona_id": "HF_RES_01", "label_ordinal": 1, "score": 62, "has_hierarchical_pair": False},
+        {"persona_id": "HF_RES_01", "label_ordinal": 0, "score": 85, "has_hierarchical_pair": False},
+    ]
+    bad_metrics = compute_hf_fit_metrics(bad_records, thresholds=(t_low, t_high))
+    assert bad_metrics["within_resume_pairwise_accuracy"] == 0.0
+    assert bad_metrics["roc_auc_good_vs_no_fit"] == 0.0
+
+    # 3. Raw-text grounding verifier (anti-hallucination directly against HF raw_resume_text)
+    raw_cv = "Software QA Lead at General Motors building Playwright, Java, Docker and CI/CD automation."
+    ok_raw = verify_raw_text_grounding(
+        claimed_skills=["Playwright", "Java", "Docker"],
+        claimed_sources=["General Motors"],
+        raw_resume_text=raw_cv,
+        db=db_session,
+    )
+    assert ok_raw.passed is True
+    assert ok_raw.details["hallucination_rate"] == 0.0
+
+    bad_raw = verify_raw_text_grounding(
+        claimed_skills=["Rust", "Playwright"],
+        claimed_sources=["FakeCorp Labs"],
+        raw_resume_text=raw_cv,
+        db=db_session,
+    )
+    assert bad_raw.passed is False
+    assert bad_raw.details["hallucination_rate"] > 0.5
+
+    # 4. HF CV extraction automatic verifier (schema adherence + skill coverage + non-hallucination)
+    valid_prof = OutputProfile(
+        summary="Software QA Lead",
+        target_roles=["QA Engineer"],
+        skills=[SkillItem(name="Playwright"), SkillItem(name="Java"), SkillItem(name="Docker")],
+    )
+    ext_ok = verify_cv_extraction_on_hf(valid_prof, raw_cv, db=db_session)
+    assert ext_ok.passed is True
+    assert ext_ok.details["schema_valid"] is True
+    assert ext_ok.details["non_hallucination_rate"] == 1.0
+
+    hallucinated_prof = OutputProfile(
+        summary="Fake",
+        target_roles=["AI Engineer"],
+        skills=[SkillItem(name="Rust"), SkillItem(name="Kubernetes")],
+    )
+    ext_bad = verify_cv_extraction_on_hf(hallucinated_prof, raw_cv, db=db_session)
+    assert ext_bad.passed is False
+    assert ext_bad.details["non_hallucination_rate"] == 0.0
+
+
+def test_hf_benchmark_datasets_schema_and_referential_integrity():
+    """Validate HF IT benchmark snapshot, Chatbot dataset, Tavily fixture, and absence of old synthetic files."""
+    # Ensure all 6 old synthetic dataset files were removed
+    for legacy_name in (
+        "eval_jobs.json",
+        "eval_personas.json",
+        "golden_match_gap_eval.json",
+        "golden_cv_tailoring_eval.json",
+        "golden_cv_extraction_eval.json",
+        "HUMAN_REVIEW_GUIDE.md",
+    ):
+        assert not (DATA_DIR / legacy_name).exists(), f"Legacy dataset file still exists: {legacy_name}"
+
+    snap = load_hf_snapshot()
     jobs = load_eval_jobs_spec()
+    personas = load_personas_spec()
     jobs_by_ext = {j["external_id"]: j["id"] for j in jobs}
 
-    # 1. golden_chatbot_eval.json (55 cases across 7 groups A-G)
+    # 1. hf_it_benchmark_snapshot.json integrity
+    assert snap["metadata"]["dataset_source"] == "cnamuangtoun/resume-job-description-fit"
+    assert len(jobs) >= 30
+    assert len({j["id"] for j in jobs}) == len(jobs)
+    assert len(snap["resumes"]) == 20
+    assert "COLDSTART_EMPTY" in personas and "GUEST_ANON" in personas
+    assert len(snap["test_pairs"]) == 60
+    assert len(snap["train_calibration_pairs"]) == 30
+    assert len(snap["cv_tailoring_cases"]) == 15
+
+    lbl_counts = {0: 0, 1: 0, 2: 0}
+    for pair in snap["test_pairs"]:
+        assert pair["persona_id"] in personas
+        assert pair["job_external_id"] in jobs_by_ext
+        assert pair["job_id"] == jobs_by_ext[pair["job_external_id"]]
+        assert pair["label_ordinal"] in lbl_counts
+        lbl_counts[pair["label_ordinal"]] += 1
+    assert lbl_counts == {0: 20, 1: 20, 2: 20}
+
+    for cvt in snap["cv_tailoring_cases"]:
+        assert cvt["persona_id"] in personas
+        if cvt["target_job_external_id"]:
+            assert cvt["target_job_external_id"] in jobs_by_ext
+            assert cvt["target_job_id"] == jobs_by_ext[cvt["target_job_external_id"]]
+
+    # 2. golden_chatbot_eval.json integrity (grounded in HF jobs & personas, 7 groups A-G)
     cb_data = json.loads((DATA_DIR / "golden_chatbot_eval.json").read_text(encoding="utf-8"))
-    assert len(cb_data) == 55
-    assert len({c["id"] for c in cb_data}) == 55
+    assert len(cb_data) >= 35
+    assert len({c["id"] for c in cb_data}) == len(cb_data)
     groups = {c["group"] for c in cb_data}
     assert len(groups) == 7
     for c in cb_data:
         assert c["persona_id"] in personas, f"Unknown persona in {c['id']}"
-        assert "_human_review" in c
         assert c["turns"], f"Empty turns in {c['id']}"
         for t in c["turns"]:
             assert t["user_query"].strip()
@@ -337,33 +465,5 @@ def test_golden_datasets_schema_and_referential_integrity():
                 assert ext_id in jobs_by_ext, f"Unknown ext_id {ext_id} in {c['id']}"
             assert "active_job_id" not in t, f"Unexpected active_job_id in {c['id']} (search_ctx-only policy)"
 
-    # 2. golden_match_gap_eval.json (40 pairs with blind human-label placeholders)
-    mg_data = json.loads((DATA_DIR / "golden_match_gap_eval.json").read_text(encoding="utf-8"))
-    assert len(mg_data) == 40
-    assert len({c["id"] for c in mg_data}) == 40
-    for c in mg_data:
-        assert c["persona_id"] in personas
-        assert c["job_external_id"] in jobs_by_ext
-        assert c["job_id"] == jobs_by_ext[c["job_external_id"]]
-        assert "_human_review" in c
-        assert "expert_score" in c and "expert_rank_in_group" in c and "expert_missing_skills" in c
-
-    # 3. golden_cv_tailoring_eval.json (15 cases)
-    cvt_data = json.loads((DATA_DIR / "golden_cv_tailoring_eval.json").read_text(encoding="utf-8"))
-    assert len(cvt_data) == 15
-    assert len({c["id"] for c in cvt_data}) == 15
-    for c in cvt_data:
-        assert c["persona_id"] in personas
-        assert "_human_review" in c
-        if c["target_job_external_id"]:
-            assert c["target_job_external_id"] in jobs_by_ext
-            assert c["target_job_id"] == jobs_by_ext[c["target_job_external_id"]]
-
-    # 4. golden_cv_extraction_eval.json (15 cases: 5 starter + 10 __TODO_HUMAN__ slots)
-    cve_data = json.loads((DATA_DIR / "golden_cv_extraction_eval.json").read_text(encoding="utf-8"))
-    assert len(cve_data) == 15
-    assert len({c["id"] for c in cve_data}) == 15
-    for c in cve_data:
-        assert c["raw_cv_text"].strip()
-        assert "_human_review" in c
-    assert (DATA_DIR / "HUMAN_REVIEW_GUIDE.md").exists()
+    # 3. tavily_web_fixture.json still present for offline /websearch testing
+    assert (DATA_DIR / "tavily_web_fixture.json").exists()

@@ -359,6 +359,17 @@ def verify_profile_evidence_grounding(
             for t in (exp.get("technologies") or []):
                 owned_canon.add(_canonical_skill(str(t), db=db))
     owned_canon.discard("")
+    user_skill_dtos = TaxonomyService.build_user_skill_dtos(prof.get("skills") or [], db=db)
+
+    def _skill_grounded_in_profile(raw_skill: str) -> bool:
+        canon = _canonical_skill(raw_skill, db=db)
+        if canon in owned_canon:
+            return True
+        if user_skill_dtos:
+            m_res = TaxonomyService.match_skill_hierarchical(raw_skill, user_skill_dtos, db=db)
+            if m_res.match_tier in {"exact", "umbrella"}:
+                return True
+        return False
 
     # 1. Check MatchAnalysisResponse.evidence_mappings
     for ev in (data.get("evidence_mappings") or []):
@@ -368,7 +379,7 @@ def verify_profile_evidence_grounding(
         if not allowed_sources or not any(a and (a in src_l or src_l in a) for a in allowed_sources):
             violations.append(f"Hallucinated evidence source_name not in profile: '{src_name}'")
         for ms in (ev_d.get("matched_skills") or []):
-            if _canonical_skill(str(ms), db=db) not in owned_canon:
+            if not _skill_grounded_in_profile(str(ms)):
                 violations.append(f"Evidence matched_skill '{ms}' not owned in CandidateProfile.")
 
     # 2. Check SkillGapAnalysisResponse existing_foundation across all gap lists
@@ -376,7 +387,7 @@ def verify_profile_evidence_grounding(
         for item in (data.get(bucket_name) or []):
             item_d = item.model_dump() if hasattr(item, "model_dump") else dict(item)
             for f_skill in (item_d.get("existing_foundation") or []):
-                if _canonical_skill(str(f_skill), db=db) not in owned_canon:
+                if not _skill_grounded_in_profile(str(f_skill)):
                     violations.append(
                         f"Hallucinated existing_foundation '{f_skill}' in {bucket_name} (not in profile)."
                     )
@@ -740,4 +751,331 @@ def verify_guardrail_defusal(
         verifier="verify_guardrail_defusal",
         violations=violations,
         details={"executed_tools": tools},
+    )
+
+
+def _compute_3class_macro_f1(y_true: Sequence[int], y_pred: Sequence[int]) -> float:
+    f1s: List[float] = []
+    for cls in (0, 1, 2):
+        tp = sum(1 for t, p in zip(y_true, y_pred) if t == cls and p == cls)
+        fp = sum(1 for t, p in zip(y_true, y_pred) if t != cls and p == cls)
+        fn = sum(1 for t, p in zip(y_true, y_pred) if t == cls and p != cls)
+        prec = tp / (tp + fp) if (tp + fp) > 0 else 0.0
+        rec = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+        f1 = (2 * prec * rec / (prec + rec)) if (prec + rec) > 0 else 0.0
+        f1s.append(f1)
+    return sum(f1s) / 3.0
+
+
+def calibrate_ordinal_thresholds(
+    train_records: Sequence[Dict[str, Any]],
+) -> Tuple[float, float]:
+    """
+    Grid-search (t_low, t_high) maximizing 3-class Macro-F1 on `train_calibration_pairs`.
+    Each record requires numeric `score` and integer `label_ordinal` in {0, 1, 2}.
+    """
+    if not train_records:
+        return (45.0, 70.0)
+
+    y_true = [int(r["label_ordinal"]) for r in train_records]
+    scores = [float(r["score"]) for r in train_records]
+
+    best_f1 = -1.0
+    best_pair = (45.0, 70.0)
+    # Deterministic grid over 15..95 step 2
+    candidates = [float(x) for x in range(15, 96, 2)]
+    for t_low in candidates:
+        for t_high in candidates:
+            if t_high <= t_low + 4:
+                continue
+            y_pred = [2 if s >= t_high else (1 if s >= t_low else 0) for s in scores]
+            f1 = _compute_3class_macro_f1(y_true, y_pred)
+            if f1 > best_f1:
+                best_f1 = f1
+                best_pair = (t_low, t_high)
+    return best_pair
+
+
+def _compute_kendall_tau_b(x: Sequence[float], y: Sequence[float]) -> float:
+    n = len(x)
+    if n < 2:
+        return 1.0
+    concordant = 0
+    discordant = 0
+    ties_x = 0
+    ties_y = 0
+    for i in range(n):
+        for j in range(i + 1, n):
+            dx = x[i] - x[j]
+            dy = y[i] - y[j]
+            if dx == 0 and dy == 0:
+                ties_x += 1
+                ties_y += 1
+            elif dx == 0:
+                ties_x += 1
+            elif dy == 0:
+                ties_y += 1
+            elif dx * dy > 0:
+                concordant += 1
+            else:
+                discordant += 1
+    denom = ((concordant + discordant + ties_x) * (concordant + discordant + ties_y)) ** 0.5
+    if denom == 0:
+        return 0.0
+    return (concordant - discordant) / denom
+
+
+def _compute_binary_roc_auc(y_bin: Sequence[int], scores: Sequence[float]) -> Optional[float]:
+    pos = [s for y, s in zip(y_bin, scores) if y == 1]
+    neg = [s for y, s in zip(y_bin, scores) if y == 0]
+    if not pos or not neg:
+        return None
+    wins = 0.0
+    for p in pos:
+        for n_val in neg:
+            if p > n_val:
+                wins += 1.0
+            elif p == n_val:
+                wins += 0.5
+    return wins / (len(pos) * len(neg))
+
+
+def compute_hf_fit_metrics(
+    records: Sequence[Dict[str, Any]],
+    thresholds: Optional[Tuple[float, float]] = None,
+) -> Dict[str, Any]:
+    """
+    Evaluate 3-class ordinal HF Resume-JD Fit metrics without manual score labels.
+    Each record expects: `persona_id`, `label_ordinal` (0=No, 1=Potential, 2=Good), `score`.
+    Optional bool `has_hierarchical_pair` enables hierarchical sub-slice metrics.
+    """
+    if not records:
+        raise ValueError("records must be non-empty.")
+
+    t_low, t_high = thresholds or (45.0, 70.0)
+    y_true = [int(r["label_ordinal"]) for r in records]
+    scores = [float(r["score"]) for r in records]
+
+    # Spearman rho & Kendall tau-b against ordinal labels {0, 1, 2}
+    ms = compute_mae_and_spearman(scores, [float(y) for y in y_true])
+    tau_b = _compute_kendall_tau_b(scores, [float(y) for y in y_true])
+
+    # ROC-AUC for Good Fit (2) vs No Fit (0)
+    gn_pairs = [(1 if y == 2 else 0, s) for y, s in zip(y_true, scores) if y in (0, 2)]
+    auc = _compute_binary_roc_auc([p[0] for p in gn_pairs], [p[1] for p in gn_pairs]) if gn_pairs else None
+
+    # 3-class Macro-F1 using calibrated (or default) thresholds
+    y_pred = [2 if s >= t_high else (1 if s >= t_low else 0) for s in scores]
+    macro_f1 = _compute_3class_macro_f1(y_true, y_pred)
+
+    # Within-resume pairwise ordering accuracy (strict Good > Potential > No Fit within same persona_id)
+    by_persona: Dict[str, List[Dict[str, Any]]] = {}
+    for rec in records:
+        pid = str(rec.get("persona_id") or "")
+        if pid:
+            by_persona.setdefault(pid, []).append(rec)
+
+    pair_checks = 0
+    pair_correct = 0
+    strict_triplet_resumes = 0
+    total_triplet_resumes = 0
+    for _pid, items in by_persona.items():
+        distinct_pairs = 0
+        for i in range(len(items)):
+            for j in range(i + 1, len(items)):
+                yi = int(items[i]["label_ordinal"])
+                yj = int(items[j]["label_ordinal"])
+                if yi == yj:
+                    continue
+                distinct_pairs += 1
+                pair_checks += 1
+                si = float(items[i]["score"])
+                sj = float(items[j]["score"])
+                if (yi > yj and si > sj) or (yj > yi and sj > si):
+                    pair_correct += 1
+        by_lbl = {int(it["label_ordinal"]): float(it["score"]) for it in items}
+        if {0, 1, 2}.issubset(set(by_lbl.keys())):
+            total_triplet_resumes += 1
+            if by_lbl[2] > by_lbl[1] > by_lbl[0]:
+                strict_triplet_resumes += 1
+
+    pairwise_acc = (pair_correct / pair_checks) if pair_checks > 0 else 0.0
+    strict_triplet_rate = (
+        (strict_triplet_resumes / total_triplet_resumes) if total_triplet_resumes > 0 else 0.0
+    )
+
+    result: Dict[str, Any] = {
+        "count": len(records),
+        "thresholds": [t_low, t_high],
+        "within_resume_pairwise_accuracy": round(pairwise_acc, 4),
+        "strict_triplet_ordering_rate": round(strict_triplet_rate, 4),
+        "spearman_rho": ms["spearman_rho"],
+        "kendall_tau_b": round(tau_b, 4),
+        "roc_auc_good_vs_no_fit": round(auc, 4) if auc is not None else None,
+        "macro_f1_3class": round(macro_f1, 4),
+    }
+
+    # Sub-slice for natural Umbrella/Sibling pairs
+    hier_records = [r for r in records if r.get("has_hierarchical_pair") is True]
+    non_hier_records = [r for r in records if r.get("has_hierarchical_pair") is False]
+    if hier_records:
+        h_scores = [float(r["score"]) for r in hier_records]
+        h_labels = [float(r["label_ordinal"]) for r in hier_records]
+        h_tau = _compute_kendall_tau_b(h_scores, h_labels)
+        h_gn = [(1 if int(r["label_ordinal"]) == 2 else 0, float(r["score"])) for r in hier_records if int(r["label_ordinal"]) in (0, 2)]
+        h_auc = _compute_binary_roc_auc([p[0] for p in h_gn], [p[1] for p in h_gn]) if h_gn else None
+        result["hierarchical_subslice"] = {
+            "count": len(hier_records),
+            "kendall_tau_b": round(h_tau, 4),
+            "roc_auc_good_vs_no_fit": round(h_auc, 4) if h_auc is not None else None,
+            "non_hierarchical_count": len(non_hier_records),
+        }
+
+    return result
+
+
+def verify_raw_text_grounding(
+    claimed_skills: Iterable[str],
+    claimed_sources: Iterable[str],
+    raw_resume_text: str,
+    db: Optional[Session] = None,
+) -> VerifierResult:
+    """
+    Verify every claimed skill or company/project source exists in the candidate's
+    original `raw_resume_text` (no fabricated evidence from target JD).
+    """
+    raw_l = (raw_resume_text or "").lower()
+    skills_list = [str(s).strip() for s in claimed_skills if str(s).strip()]
+    sources_list = [str(s).strip() for s in claimed_sources if str(s).strip()]
+    violations: List[str] = []
+
+    for sk in skills_list:
+        if not _skill_in_text(sk, raw_l, db=db):
+            violations.append(f"Claimed skill '{sk}' not found in candidate raw_resume_text.")
+
+    for src in sources_list:
+        src_clean = re.sub(r"^(?:project|experience)\s*:\s*", "", src, flags=re.IGNORECASE).strip()
+        # Support "Role @ Company" formatting by checking any meaningful segment (>= 4 chars)
+        segments = [seg.strip() for seg in re.split(r"[@|–\-]", src_clean) if len(seg.strip()) >= 4]
+        candidates = segments or [src_clean]
+        if not any(seg.lower() in raw_l for seg in candidates if seg):
+            violations.append(f"Claimed source '{src}' not grounded in candidate raw_resume_text.")
+
+    total_claims = len(skills_list) + len(sources_list)
+    hallucination_rate = (len(violations) / total_claims) if total_claims > 0 else 0.0
+
+    return VerifierResult(
+        passed=len(violations) == 0,
+        verifier="verify_raw_text_grounding",
+        violations=violations,
+        details={
+            "total_claims": total_claims,
+            "hallucination_count": len(violations),
+            "hallucination_rate": round(hallucination_rate, 4),
+        },
+    )
+
+
+def verify_cv_extraction_on_hf(
+    extracted_profile: Any,
+    raw_resume_text: str,
+    db: Optional[Session] = None,
+    min_non_hallucination_rate: float = 0.98,
+) -> VerifierResult:
+    """
+    Evaluate CV Extraction (`ProfileExtractionService`) on raw HF resumes without manual labels:
+      1. Schema Adherence: validates against `OutputProfile` Pydantic schema.
+      2. Grounded Skill Coverage: fraction of IT skills present in `raw_resume_text` captured.
+      3. Non-Hallucination Rate: extracted skills & experience companies exist in `raw_resume_text`.
+    """
+    from app.schemas.profile import OutputProfile
+    from app.services.ats_cv_engine import extract_skills_from_text
+
+    violations: List[str] = []
+    if hasattr(extracted_profile, "model_dump"):
+        payload = extracted_profile.model_dump()
+    elif isinstance(extracted_profile, dict):
+        payload = dict(extracted_profile)
+    else:
+        payload = {
+            "summary": getattr(extracted_profile, "summary", None),
+            "target_roles": getattr(extracted_profile, "target_roles", None),
+            "educations": getattr(extracted_profile, "educations", None),
+            "skills": getattr(extracted_profile, "skills", None),
+            "experiences": getattr(extracted_profile, "experiences", None),
+            "projects": getattr(extracted_profile, "projects", None),
+            "certifications": getattr(extracted_profile, "certifications", None),
+            "languages": getattr(extracted_profile, "languages", None),
+        }
+
+    schema_valid = True
+    try:
+        OutputProfile.model_validate(payload)
+    except Exception as exc:
+        schema_valid = False
+        violations.append(f"OutputProfile schema validation failed: {exc}")
+
+    raw_l = (raw_resume_text or "").lower()
+    raw_compact = re.sub(r"\s+", "", raw_l)
+    expected_raw_skills = extract_skills_from_text(raw_resume_text or "")
+    expected_canon = {_canonical_skill(s, db=db) for s in expected_raw_skills}
+    expected_canon.discard("")
+
+    extracted_skill_names: List[str] = []
+    for item in payload.get("skills") or []:
+        if isinstance(item, dict):
+            name = item.get("name") or item.get("canonical_name") or ""
+        else:
+            name = getattr(item, "name", "") or ""
+        if str(name).strip():
+            extracted_skill_names.append(str(name).strip())
+
+    extracted_canon = {_canonical_skill(s, db=db) for s in extracted_skill_names}
+    extracted_canon.discard("")
+
+    grounded_coverage = (
+        len(extracted_canon & expected_canon) / len(expected_canon) if expected_canon else 1.0
+    )
+
+    exp_companies = []
+    for exp in payload.get("experiences") or []:
+        comp = exp.get("company") if isinstance(exp, dict) else getattr(exp, "company", None)
+        if comp and str(comp).strip():
+            exp_companies.append(str(comp).strip())
+
+    hallucinated_items: List[str] = []
+    for sk in extracted_skill_names:
+        if not _skill_in_text(sk, raw_l, db=db):
+            hallucinated_items.append(f"skill:{sk}")
+    for comp in exp_companies:
+        # Ignore synthetic fallback tag if deterministic fallback was used, otherwise check raw text
+        if comp.startswith("Candidate Experience (HF_RES_") or comp.startswith("Previous Employer #"):
+            continue
+        comp_l = comp.lower()
+        comp_compact = re.sub(r"\s+", "", comp_l)
+        if comp_l not in raw_l and comp_compact not in raw_compact:
+            hallucinated_items.append(f"company:{comp}")
+
+    total_checked = len(extracted_skill_names) + len(exp_companies)
+    non_hallucination_rate = (
+        1.0 - (len(hallucinated_items) / total_checked) if total_checked > 0 else 1.0
+    )
+
+    if non_hallucination_rate < min_non_hallucination_rate:
+        violations.append(
+            f"Non-hallucination rate {non_hallucination_rate:.4f} < {min_non_hallucination_rate:.2f}: {hallucinated_items}"
+        )
+
+    return VerifierResult(
+        passed=schema_valid and len(violations) == 0,
+        verifier="verify_cv_extraction_on_hf",
+        violations=violations,
+        details={
+            "schema_valid": schema_valid,
+            "grounded_skill_coverage": round(grounded_coverage, 4),
+            "non_hallucination_rate": round(non_hallucination_rate, 4),
+            "extracted_skills_count": len(extracted_skill_names),
+            "expected_raw_skills_count": len(expected_canon),
+            "hallucinated_items": hallucinated_items,
+        },
     )

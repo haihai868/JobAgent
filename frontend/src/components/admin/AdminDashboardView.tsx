@@ -183,6 +183,13 @@ export const AdminDashboardView: React.FC = () => {
                 Tin nhắn ({data.window_days} ngày) • {data.kpis.ai_activity.total_threads} hội thoại •{' '}
                 {data.kpis.ai_activity.active_chat_users_in_window} người dùng
               </div>
+              {data.kpis.ai_activity.telemetry?.enabled && (
+                <div style={{ fontSize: 11.5, color: 'var(--color-text-muted)', marginTop: 2 }}>
+                  {(data.kpis.ai_activity.telemetry.total_tokens ?? 0).toLocaleString('vi-VN')} tokens • P95{' '}
+                  {Math.round(data.kpis.ai_activity.telemetry.p95_latency_ms ?? 0)} ms • Lỗi{' '}
+                  {data.kpis.ai_activity.telemetry.error_rate_pct ?? 0}%
+                </div>
+              )}
             </div>
           </section>
 

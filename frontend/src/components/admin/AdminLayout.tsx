@@ -19,6 +19,7 @@ import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'reac
 import { authApi } from '../../services/api';
 import { tokenStorage } from '../../services/apiClient';
 import type { UserResponse } from '../../types/api';
+import { AdminAIMonitoringView } from './AdminAIMonitoringView';
 import { AdminCVsView } from './AdminCVsView';
 import { AdminDashboardView } from './AdminDashboardView';
 import { AdminJobsView } from './AdminJobsView';
@@ -68,9 +69,9 @@ const ADMIN_NAV_ITEMS: AdminNavItem[] = [
   {
     key: 'ai',
     label: 'Giám sát Chatbot AI',
+    to: '/admin/ai-monitoring',
     icon: <Activity size={15} />,
     tier: 'core',
-    soon: true,
   },
   {
     key: 'taxonomy',
@@ -192,7 +193,9 @@ export const AdminPortalRoot: React.FC = () => {
       ? 'Quản lý việc làm'
       : location.pathname.includes('/admin/cvs')
         ? 'Xử lý CV'
-        : 'Tổng quan hệ thống';
+        : location.pathname.includes('/admin/ai-monitoring')
+          ? 'Giám sát Chatbot AI'
+          : 'Tổng quan hệ thống';
 
   const initials = (user.full_name || user.email).slice(0, 2).toUpperCase();
   const coreItems = ADMIN_NAV_ITEMS.filter((i) => i.tier === 'core');
@@ -329,6 +332,7 @@ export const AdminPortalRoot: React.FC = () => {
               />
               <Route path="jobs" element={<AdminJobsView onNotify={pushToast} />} />
               <Route path="cvs" element={<AdminCVsView onNotify={pushToast} />} />
+              <Route path="ai-monitoring" element={<AdminAIMonitoringView />} />
               <Route path="*" element={<Navigate to="/admin/dashboard" replace />} />
             </Routes>
           </main>

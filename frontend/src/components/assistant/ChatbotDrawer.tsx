@@ -14,6 +14,8 @@ import {
   Search,
   Send,
   SlidersHorizontal,
+  ThumbsDown,
+  ThumbsUp,
   Trash2,
   X,
 } from 'lucide-react';
@@ -45,6 +47,8 @@ export interface ChatMessageItem {
   content: string;
   response?: ChatResponse;
   hitlState?: 'confirmed' | 'cancelled';
+  feedbackRating?: 'UP' | 'DOWN';
+  feedbackComment?: string;
 }
 
 interface ChatbotDrawerProps {
@@ -140,6 +144,9 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
 }) => {
   const [input, setInput] = useState('');
   const [resumingId, setResumingId] = useState<string | null>(null);
+  const [feedbackBusyId, setFeedbackBusyId] = useState<string | null>(null);
+  const [commentingMsgId, setCommentingMsgId] = useState<string | null>(null);
+  const [feedbackDraft, setFeedbackDraft] = useState('');
   const [historyFilter, setHistoryFilter] = useState('');
   const [memoryData, setMemoryData] = useState<AgentMemoryResponse | null>(null);
   const [loadingMemory, setLoadingMemory] = useState(false);
@@ -308,6 +315,44 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
     if (!q || isSending) return;
     setInput('');
     await onSendQuery(q);
+  };
+
+  const handleSubmitFeedback = async (
+    msgId: string,
+    logId: string,
+    rating: 'UP' | 'DOWN',
+    comment?: string,
+  ) => {
+    setFeedbackBusyId(msgId);
+    try {
+      await agentApi.submitFeedback({
+        log_id: logId,
+        rating,
+        comment: comment?.trim() || null,
+      });
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === msgId
+            ? {
+                ...m,
+                feedbackRating: rating,
+                feedbackComment: comment?.trim() || m.feedbackComment,
+              }
+            : m,
+        ),
+      );
+      if (rating === 'DOWN' && comment === undefined) {
+        setCommentingMsgId(msgId);
+        setFeedbackDraft('');
+      } else {
+        setCommentingMsgId(null);
+        setFeedbackDraft('');
+      }
+    } catch {
+      // keep silent so chat flow stays smooth
+    } finally {
+      setFeedbackBusyId(null);
+    }
   };
 
   const handleHitlDecision = async (
@@ -924,6 +969,99 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
                         void onSendQuery(cmdText);
                       }}
                     />
+                  )}
+                  {m.response?.log_id && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: -2 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <button
+                          type="button"
+                          className={`btn btn-ghost btn-sm`}
+                          disabled={feedbackBusyId === m.id}
+                          aria-label="Hữu ích"
+                          title="Phản hồi hữu ích"
+                          style={{
+                            height: 24,
+                            padding: '0 7px',
+                            fontSize: 11,
+                            color:
+                              m.feedbackRating === 'UP'
+                                ? 'var(--color-emerald-text)'
+                                : 'var(--color-text-muted)',
+                            backgroundColor:
+                              m.feedbackRating === 'UP' ? 'var(--color-emerald-bg)' : undefined,
+                          }}
+                          onClick={() => void handleSubmitFeedback(m.id, m.response!.log_id!, 'UP')}
+                        >
+                          <ThumbsUp size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className={`btn btn-ghost btn-sm`}
+                          disabled={feedbackBusyId === m.id}
+                          aria-label="Chưa hữu ích"
+                          title="Phản hồi chưa hữu ích"
+                          style={{
+                            height: 24,
+                            padding: '0 7px',
+                            fontSize: 11,
+                            color:
+                              m.feedbackRating === 'DOWN'
+                                ? 'var(--color-amber-text)'
+                                : 'var(--color-text-muted)',
+                            backgroundColor:
+                              m.feedbackRating === 'DOWN' ? 'var(--color-amber-bg)' : undefined,
+                          }}
+                          onClick={() => void handleSubmitFeedback(m.id, m.response!.log_id!, 'DOWN')}
+                        >
+                          <ThumbsDown size={12} />
+                        </button>
+                        {m.feedbackRating && (
+                          <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>
+                            {m.feedbackRating === 'UP'
+                              ? 'Cảm ơn đánh giá của bạn'
+                              : m.feedbackComment
+                                ? 'Đã ghi nhận góp ý'
+                                : 'Đã ghi nhận phản hồi'}
+                          </span>
+                        )}
+                      </div>
+                      {commentingMsgId === m.id && m.response.log_id && (
+                        <form
+                          style={{ display: 'flex', gap: 6, alignItems: 'center' }}
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void handleSubmitFeedback(m.id, m.response!.log_id!, 'DOWN', feedbackDraft);
+                          }}
+                        >
+                          <input
+                            type="text"
+                            className="input"
+                            style={{ height: 28, fontSize: 11.5, flex: 1 }}
+                            placeholder="Góp ý ngắn để cải thiện Chatbot AI (tùy chọn)..."
+                            maxLength={500}
+                            value={feedbackDraft}
+                            onChange={(e) => setFeedbackDraft(e.target.value)}
+                          />
+                          <button
+                            type="submit"
+                            className="btn btn-secondary btn-sm"
+                            style={{ height: 28, fontSize: 11 }}
+                            disabled={feedbackBusyId === m.id}
+                          >
+                            Gửi
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            style={{ height: 28, padding: '0 6px' }}
+                            aria-label="Đóng góp ý"
+                            onClick={() => setCommentingMsgId(null)}
+                          >
+                            <X size={12} />
+                          </button>
+                        </form>
+                      )}
+                    </div>
                   )}
                 </div>
               ),

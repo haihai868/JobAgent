@@ -1,8 +1,9 @@
 """
 Persona definitions and deterministic seeding helpers for JobAgent Evals (IMP-33A).
 
-Loads 4+1 standard test personas from data/eval_personas.json and populates
-Users, Taxonomy-enriched CandidateProfiles, and deterministically ordered SavedJobs.
+Loads 20 Hugging Face IT resumes from data/hf_it_benchmark_snapshot.json plus 2 system
+states (`COLDSTART_EMPTY` and `GUEST_ANON`), and populates Users, Taxonomy-enriched
+CandidateProfiles, and deterministically ordered SavedJobs.
 """
 
 import json
@@ -22,7 +23,38 @@ from app.models.user import User
 from app.services.taxonomy_service import TaxonomyService
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
-PERSONAS_PATH = DATA_DIR / "eval_personas.json"
+HF_SNAPSHOT_PATH = DATA_DIR / "hf_it_benchmark_snapshot.json"
+
+SYSTEM_EVAL_PERSONAS: Dict[str, Dict[str, Any]] = {
+    "COLDSTART_EMPTY": {
+        "persona_id": "COLDSTART_EMPTY",
+        "is_guest": False,
+        "user": {
+            "id": "20000000-0000-4000-8000-000000000098",
+            "email": "coldstart_eval@jobagent.test",
+            "full_name": "Cold Start Candidate",
+            "password": "EvalPassword123!",
+        },
+        "profile": {
+            "summary": "",
+            "target_roles": [],
+            "skills": [],
+            "experiences": [],
+            "projects": [],
+            "educations": [],
+            "certifications": [],
+            "languages": [],
+        },
+        "saved_job_external_ids": [],
+    },
+    "GUEST_ANON": {
+        "persona_id": "GUEST_ANON",
+        "is_guest": True,
+        "user": None,
+        "profile": None,
+        "saved_job_external_ids": [],
+    },
+}
 
 
 @dataclass
@@ -36,10 +68,15 @@ class SeededPersona:
     saved_job_ids: List[uuid.UUID]
 
 
-def load_personas_spec(path: Path = PERSONAS_PATH) -> Dict[str, Dict[str, Any]]:
-    """Read the 4+1 persona specification JSON."""
+def load_personas_spec(path: Path = HF_SNAPSHOT_PATH) -> Dict[str, Dict[str, Any]]:
+    """Read the 20 HF IT Resume personas + 2 system personas (COLDSTART_EMPTY, GUEST_ANON)."""
     with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+        raw = json.load(f)
+    resumes = raw.get("resumes") or []
+    spec: Dict[str, Dict[str, Any]] = {str(r["persona_id"]): r for r in resumes}
+    for sys_id, sys_cfg in SYSTEM_EVAL_PERSONAS.items():
+        spec[sys_id] = sys_cfg
+    return spec
 
 
 def seed_personas(

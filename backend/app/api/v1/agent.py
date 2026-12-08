@@ -1,5 +1,5 @@
 from typing import Optional
-from fastapi import APIRouter, BackgroundTasks, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from sqlalchemy.orm import Session
 
 from agent.agents.write_db_agent import TOOL_MAP as WRITE_DB_TOOL_MAP
@@ -9,6 +9,7 @@ from app.core.database import get_db
 from app.core.rate_limit import rate_limit_chat
 from app.integrations.llm import is_llm_configured
 from app.models.user import User
+from app.schemas.admin_ai import AgentFeedbackRequest, AgentFeedbackResponse
 from app.schemas.agent import (
     ChatRequest,
     ChatResponse,
@@ -21,6 +22,7 @@ from app.schemas.agent import (
     ThreadSummaryItem,
 )
 from app.services.agent_chat_service import AgentChatService, assert_thread_access
+from app.services.ai_telemetry_service import AITelemetryService
 from app.services.chat_history_service import ChatHistoryService
 
 router = APIRouter(prefix="/agent", tags=["Chatbot Agent"])
@@ -29,6 +31,7 @@ router = APIRouter(prefix="/agent", tags=["Chatbot Agent"])
 @router.post("/chat", response_model=ChatResponse, dependencies=[Depends(rate_limit_chat)])
 def chat_with_agent(
     request: ChatRequest,
+    http_request: Request,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_current_user_optional),
@@ -39,6 +42,7 @@ def chat_with_agent(
         request=request,
         current_user=current_user,
         background_tasks=background_tasks,
+        request_id=getattr(http_request.state, "request_id", None),
         llm_configured=is_llm_configured(),
         graph_runner=graph,
         stateless_runner=stateless_graph,
@@ -49,6 +53,7 @@ def chat_with_agent(
 @router.post("/resume", response_model=ResumeResponse)
 def resume_agent_action(
     request: ResumeRequest,
+    http_request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -57,9 +62,26 @@ def resume_agent_action(
         db=db,
         request=request,
         current_user=current_user,
+        request_id=getattr(http_request.state, "request_id", None),
         graph_runner=graph,
         write_tool_map=WRITE_DB_TOOL_MAP,
         history_service=ChatHistoryService,
+    )
+
+
+@router.post("/feedback", response_model=AgentFeedbackResponse)
+def submit_agent_feedback(
+    payload: AgentFeedbackRequest,
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_current_user_optional),
+):
+    """Submit or update user satisfaction feedback (UP/DOWN) for a Chatbot AI turn."""
+    return AITelemetryService.submit_feedback(
+        db,
+        log_id=payload.log_id,
+        rating=payload.rating,
+        comment=payload.comment,
+        current_user=current_user,
     )
 
 

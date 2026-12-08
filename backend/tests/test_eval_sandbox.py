@@ -1,9 +1,11 @@
 """
-Offline CI smoke tests for IMP-33A:
-Eval Sandbox isolation, 18 Eval Jobs + Taxonomy Traps, 4+1 Personas,
-Tavily Snapshot Fixture, Subject/Judge/Embeddings factory, and Ragas compatibility.
+Offline CI smoke tests for IMP-33A (HF Open-Source Benchmark Edition):
+Eval Sandbox isolation, 33 HF IT Jobs (18 test + 15 train_extra),
+20 HF IT Resumes + COLDSTART_EMPTY + GUEST_ANON, Tavily Snapshot Fixture,
+Subject/Judge/Embeddings factory, and Ragas compatibility.
 """
 
+import os
 from pathlib import Path
 
 from app.integrations.search.tavily_job_provider import TavilyJobProvider
@@ -19,45 +21,39 @@ from tests.evals.llm_factory import (
     get_subject_llm,
     resolve_eval_models_config,
 )
-from tests.evals.sandbox import EvalSandbox, configure_eval_sandbox_env
+from tests.evals.sandbox import EvalSandbox, configure_eval_sandbox_env, load_hf_snapshot
 
 
-def test_imp33a_sandbox_seeds_18_jobs_and_5_personas_with_taxonomy_enrichment(db_session):
+def test_imp33a_sandbox_seeds_hf_jobs_and_personas_with_taxonomy_enrichment(db_session):
     sandbox = EvalSandbox()
     state = sandbox.reset_and_seed(db_session)
+    snap = load_hf_snapshot()
+    expected_jobs_total = snap["metadata"]["counts"]["jobs_total"]
 
-    # 14 seed + 4 taxonomy traps = 18 jobs
-    assert len(state.jobs) == 18
-    assert db_session.query(Job).count() == 18
-    assert {"ext_001", "ext_trap_a", "ext_trap_b", "ext_trap_c", "ext_trap_d"}.issubset(
+    assert len(state.jobs) == expected_jobs_total
+    assert expected_jobs_total >= 30
+    assert db_session.query(Job).count() == expected_jobs_total
+    assert {"hf_test_01", "hf_test_14", "hf_test_16", "hf_train_01"}.issubset(
         set(state.jobs_by_external_id.keys())
     )
 
-    trap_a = state.jobs_by_external_id["ext_trap_a"]
-    trap_b = state.jobs_by_external_id["ext_trap_b"]
-    trap_c = state.jobs_by_external_id["ext_trap_c"]
-    assert {"relational_database", "cloud_computing", "ci_cd"}.issubset(set(trap_a.canonical_skills or []))
-    assert {"mysql", "google_cloud_platform"}.issubset(set(trap_b.canonical_skills or []))
+    sample_job = state.jobs_by_external_id["hf_test_04"]
+    assert {"docker", "kubernetes"}.issubset(set(sample_job.canonical_skills or []))
 
-    # 4+1 Personas
-    assert set(state.personas.keys()) == {
-        "P1_SENIOR_FULL",
-        "P2_JUNIOR_GAP",
-        "P3_EMPTY_COLDSTART",
-        "P4_GUEST",
-        "P5_ISOLATION_B",
-    }
-    p1 = state.personas["P1_SENIOR_FULL"]
-    p3 = state.personas["P3_EMPTY_COLDSTART"]
-    p4 = state.personas["P4_GUEST"]
-    p5 = state.personas["P5_ISOLATION_B"]
+    expected_personas = {f"HF_RES_{i:02d}" for i in range(1, 21)} | {"COLDSTART_EMPTY", "GUEST_ANON"}
+    assert set(state.personas.keys()) == expected_personas
 
-    assert p1.user_id is not None and len(p1.saved_job_ids) == 2
-    assert p4.is_guest is True and p4.user_id is None and p4.profile_id is None
-    assert p5.user_id is not None and len(p5.saved_job_ids) == 1
+    hf01 = state.personas["HF_RES_01"]
+    hf02 = state.personas["HF_RES_02"]
+    cold = state.personas["COLDSTART_EMPTY"]
+    guest = state.personas["GUEST_ANON"]
 
-    # Verify cold-start persona scores at floor 15% on zero-overlap Trap Job C
-    cold_match = AnalysisService.analyze_match(db_session, p3.user_id, trap_c.id)
+    assert hf01.user_id is not None and len(hf01.saved_job_ids) == 2
+    assert hf02.user_id is not None and len(hf02.saved_job_ids) == 1
+    assert guest.is_guest is True and guest.user_id is None and guest.profile_id is None
+
+    # Cold-start persona scores at floor 15% with zero matched skills
+    cold_match = AnalysisService.analyze_match(db_session, cold.user_id, state.jobs_by_external_id["hf_test_04"].id)
     assert cold_match.score == 15
     assert cold_match.matched_skills == []
 
@@ -73,8 +69,6 @@ def test_imp33a_sandbox_reset_and_env_isolation(db_session, tmp_path, monkeypatc
     sandbox_root = tmp_path / "isolated_eval_space"
     env_root = configure_eval_sandbox_env(sandbox_dir=sandbox_root, live_llm=False)
 
-    import os
-
     assert Path(env_root) == sandbox_root
     assert str(sandbox_root.as_posix()) in os.environ["DATABASE_URL"]
     assert str(sandbox_root) in os.environ["STORAGE_DIR"]
@@ -85,14 +79,16 @@ def test_imp33a_sandbox_reset_and_env_isolation(db_session, tmp_path, monkeypatc
     # Restore conftest TESTING=1 and verify reset clears mutated state
     sandbox = EvalSandbox()
     state = sandbox.reset_and_seed(db_session)
-    p2 = state.personas["P2_JUNIOR_GAP"]
-    trap_a = state.jobs_by_external_id["ext_trap_a"]
-    db_session.add(SavedJob(user_id=p2.user_id, job_id=trap_a.id))
+    hf03 = state.personas["HF_RES_03"]
+    target_job = state.jobs_by_external_id["hf_test_01"]
+    assert db_session.query(SavedJob).filter(SavedJob.user_id == hf03.user_id).count() == 0
+
+    db_session.add(SavedJob(user_id=hf03.user_id, job_id=target_job.id))
     db_session.commit()
-    assert db_session.query(SavedJob).filter(SavedJob.user_id == p2.user_id).count() == 1
+    assert db_session.query(SavedJob).filter(SavedJob.user_id == hf03.user_id).count() == 1
 
     reset_state = sandbox.reset_and_seed(db_session)
-    assert db_session.query(SavedJob).filter(SavedJob.user_id == reset_state.personas["P2_JUNIOR_GAP"].user_id).count() == 0
+    assert db_session.query(SavedJob).filter(SavedJob.user_id == reset_state.personas["HF_RES_03"].user_id).count() == 0
 
 
 def test_imp33a_tavily_web_fixture_deterministic_and_noise_filtered(db_session):
@@ -120,7 +116,7 @@ def test_imp33a_subject_judge_embeddings_factory_and_ragas_import(monkeypatch):
     assert datasets.__version__
 
     monkeypatch.setenv("EVAL_SUBJECT_PROVIDER", "9router")
-    monkeypatch.setenv("EVAL_SUBJECT_MODEL", "gemini-2.5-flash")
+    monkeypatch.setenv("EVAL_SUBJECT_MODEL", "gemini-3.5-flash-lite")
     monkeypatch.setenv("EVAL_JUDGE_PROVIDER", "openrouter")
     monkeypatch.setenv("EVAL_JUDGE_MODEL", "openai/gpt-4o-mini")
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-openrouter-key")

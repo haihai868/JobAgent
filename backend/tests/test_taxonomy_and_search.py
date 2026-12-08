@@ -104,12 +104,18 @@ def test_ac3_single_sql_skill_and_role_search(db_session):
     TaxonomyService.ensure_initialized(db_session)
     uid = uuid.uuid4()
 
-    # Ensure distinct Java & JavaScript jobs exist
+    # Ensure distinct Java, JavaScript, Kubernetes, and React jobs exist (self-contained test isolation)
     java_role, java_canon = TaxonomyService.compute_job_taxonomy_fields(
         db_session, "Java Backend Developer", ["Java", "Spring Boot"], ["Docker"]
     )
     js_role, js_canon = TaxonomyService.compute_job_taxonomy_fields(
         db_session, "Frontend JavaScript Engineer", ["JavaScript", "HTML"], []
+    )
+    k8s_role, k8s_canon = TaxonomyService.compute_job_taxonomy_fields(
+        db_session, "Backend Python Kubernetes Engineer", ["Python", "Kubernetes"], ["Docker"]
+    )
+    react_role, react_canon = TaxonomyService.compute_job_taxonomy_fields(
+        db_session, "Frontend React Developer", ["React", "TypeScript"], []
     )
     java_job = Job(
         source="TestSeed",
@@ -139,22 +145,50 @@ def test_ac3_single_sql_skill_and_role_search(db_session):
         role_id=js_role,
         canonical_skills=js_canon,
     )
-    db_session.add_all([java_job, js_job])
+    k8s_job = Job(
+        source="TestSeed",
+        external_id=f"k8s_{uuid.uuid4().hex[:6]}",
+        title="Backend Python Kubernetes Engineer",
+        company="CloudScale",
+        location="Hanoi",
+        employment_type="Full-time",
+        is_remote=False,
+        description="Build microservices with Python and Kubernetes.",
+        required_skills=["Python", "Kubernetes"],
+        preferred_skills=["Docker"],
+        role_id=k8s_role,
+        canonical_skills=k8s_canon,
+    )
+    react_job = Job(
+        source="TestSeed",
+        external_id=f"react_{uuid.uuid4().hex[:6]}",
+        title="Frontend React Developer",
+        company="UILabs",
+        location="Ho Chi Minh City",
+        employment_type="Full-time",
+        is_remote=True,
+        description="Build SaaS UI with React and TypeScript.",
+        required_skills=["React", "TypeScript"],
+        preferred_skills=[],
+        role_id=react_role,
+        canonical_skills=react_canon,
+    )
+    db_session.add_all([java_job, js_job, k8s_job, react_job])
     db_session.commit()
 
     # 1. Alias search: skills=["k8s"] must find jobs requiring/preferring Kubernetes
-    res_k8s = JobService.search_jobs(db_session, uid, JobSearchRequest(skills=["k8s"], page_size=20))
+    res_k8s = JobService.search_jobs(db_session, uid, JobSearchRequest(skills=["k8s"], page_size=50))
     assert res_k8s.total_items >= 1
     assert any("Kubernetes" in (j.required_skills + j.preferred_skills) for j in res_k8s.items)
 
     # 2. Natural combined query: target_role="backend reactjs" finds Backend & React jobs
-    res_combo = JobService.search_jobs(db_session, uid, JobSearchRequest(target_role="backend reactjs", page_size=20))
+    res_combo = JobService.search_jobs(db_session, uid, JobSearchRequest(target_role="backend reactjs", page_size=50))
     titles = [j.title for j in res_combo.items]
     assert any("Backend" in t or "Python" in t for t in titles)
     assert any("React" in t for t in titles)
 
     # 3. Exact boundary safety: searching skills=["java"] must NOT match job with only JavaScript
-    res_java = JobService.search_jobs(db_session, uid, JobSearchRequest(skills=["java"], page_size=20))
+    res_java = JobService.search_jobs(db_session, uid, JobSearchRequest(skills=["java"], page_size=50))
     matched_ids = {str(j.id) for j in res_java.items}
     assert str(java_job.id) in matched_ids
     assert str(js_job.id) not in matched_ids
@@ -347,3 +381,41 @@ def test_ac7_profile_update_enriches_taxonomy_fields(client):
     assert skills[1]["canonical_name"] == "react"
     assert skills[1]["category_id"] == "frontend_frameworks"
     assert skills[1]["is_hot_tech"] is True
+
+
+def test_search_jobs_normalizes_remote_location_text(db_session):
+    """Verify remote-only location strings map to is_remote=True instead of filtering Job.location."""
+    TaxonomyService.ensure_initialized(db_session)
+    job = Job(
+        source="TestSeed",
+        external_id=f"rem_{uuid.uuid4().hex[:6]}",
+        title="Lead Data Engineer",
+        company="RemoteCorp",
+        location="Remote",
+        employment_type="Full-time",
+        is_remote=True,
+        description="Remote Python and AWS data pipelines.",
+        required_skills=["Python"],
+        preferred_skills=[],
+        canonical_skills=["python"],
+    )
+    db_session.add(job)
+    db_session.commit()
+
+    res = JobService.search_jobs(
+        db=db_session,
+        user_id=uuid.uuid4(),
+        request=JobSearchRequest(skills=["Python"], location="Remote hoàn toàn"),
+        compact=True,
+    )
+    assert res.total_items >= 1
+    assert any(item.id == job.id for item in res.items)
+
+    # Qualified location like 'Remote (Vietnam)' should still filter by location text
+    res_qualified = JobService.search_jobs(
+        db=db_session,
+        user_id=uuid.uuid4(),
+        request=JobSearchRequest(skills=["Python"], location="Remote (Vietnam)"),
+        compact=True,
+    )
+    assert all(item.id != job.id for item in res_qualified.items)

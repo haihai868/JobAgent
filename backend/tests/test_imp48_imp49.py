@@ -99,6 +99,7 @@ def test_alembic_baseline_upgrade_and_downgrade(tmp_path):
             "audit_logs",
             "system_logs",
             "system_configs",
+            "ai_agent_logs",
         }
         assert expected_tables.issubset(tables)
         job_cols = {c["name"] for c in insp.get_columns("jobs")}
@@ -121,6 +122,19 @@ def test_alembic_baseline_upgrade_and_downgrade(tmp_path):
             "retry_count",
             "processing_duration_ms",
         }.issubset(cv_cols)
+        ai_log_cols = {c["name"] for c in insp.get_columns("ai_agent_logs")}
+        assert {
+            "route_type",
+            "llm_provider",
+            "llm_model",
+            "input_tokens",
+            "output_tokens",
+            "total_tokens",
+            "latency_ms",
+            "hitl_decision",
+            "feedback_rating",
+            "tool_calls",
+        }.issubset(ai_log_cols)
         user_cols = {c["name"] for c in insp.get_columns("users")}
         assert "role" in user_cols
     finally:
