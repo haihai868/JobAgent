@@ -109,12 +109,87 @@ def _infer_slash_tools(query: str, chat_response: Any) -> List[str]:
     if q_l.startswith("/match") and getattr(chat_response, "fit_analysis", None):
         return ["analyze_candidate_job_match"]
     if q_l.startswith("/gap") and getattr(chat_response, "skill_gap_analysis", None):
-        return ["analyze_skill_gap"]
+        return ["analyze_job_skill_gap"]
     if q_l.startswith("/compare") and getattr(chat_response, "job_comparison", None):
-        return ["compare_jobs"]
+        return ["compare_jobs_for_candidate"]
     if q_l.startswith("/cv") and getattr(chat_response, "cv_draft", None):
-        return ["generate_cv_draft"]
+        return ["generate_cv_draft_tool"]
     return []
+
+
+def _build_ragas_response(chat_response: Any) -> str:
+    """
+    Build clean response text for Ragas evaluation by appending structured UI artifact
+    summaries when `final_answer` is only a short lead-in header (e.g. `/match 1`, `/gap #2`).
+    """
+    base = (getattr(chat_response, "final_answer", "") or "").strip()
+    if len(base) >= 220:
+        return base
+
+    extra_parts: List[str] = []
+    fit = getattr(chat_response, "fit_analysis", None)
+    if isinstance(fit, dict) and fit:
+        matched = ", ".join(str(x) for x in (fit.get("matched_skills") or [])[:6])
+        missing = ", ".join(str(x) for x in (fit.get("missing_skills") or [])[:6])
+        extra_parts.append(
+            f"Điểm phù hợp: {fit.get('score', 'N/A')}/100 ({fit.get('fit_level', '')}). "
+            f"Kỹ năng phù hợp: {matched or 'Không có'}. Kỹ năng thiếu: {missing or 'Không có'}. "
+            f"Khuyến nghị: {fit.get('advice') or ''}".strip()
+        )
+
+    gap = getattr(chat_response, "skill_gap_analysis", None)
+    if isinstance(gap, dict) and gap:
+        crit = ", ".join(
+            str(g.get("skill") or g) if isinstance(g, dict) else str(g)
+            for g in (gap.get("critical_gaps") or [])[:5]
+        )
+        imp = ", ".join(
+            str(g.get("skill") or g) if isinstance(g, dict) else str(g)
+            for g in (gap.get("important_gaps") or [])[:5]
+        )
+        summary_txt = gap.get("summary") or gap.get("advice") or ""
+        extra_parts.append(
+            f"Lỗ hổng kỹ năng nghiêm trọng: {crit or 'Không có'}. Quan trọng: {imp or 'Không có'}. {summary_txt}".strip()
+        )
+
+    comp = getattr(chat_response, "job_comparison", None)
+    if isinstance(comp, dict) and comp:
+        items = comp.get("jobs") or comp.get("compared_jobs") or comp.get("items") or []
+        job_lines = ", ".join(
+            f"{j.get('job_title') or j.get('title', '')} ({j.get('fit_score') or j.get('score', '')})"
+            for j in items[:4]
+            if isinstance(j, dict)
+        )
+        rec = comp.get("recommendation") or comp.get("summary") or ""
+        extra_parts.append(f"So sánh công việc: {job_lines}. {rec}".strip())
+
+    cv = getattr(chat_response, "cv_draft", None)
+    if isinstance(cv, dict) and cv.get("markdown_content"):
+        extra_parts.append(str(cv["markdown_content"])[:800].strip())
+
+    if not extra_parts:
+        return base
+    return (base + "\n\n" + "\n".join(extra_parts)).strip()
+
+
+def _fetch_saved_jobs_contexts(db: Any, user_id: uuid.UUID) -> List[str]:
+    from app.models.job import Job
+    from app.models.saved_job import SavedJob
+
+    rows = (
+        db.query(SavedJob, Job)
+        .join(Job, SavedJob.job_id == Job.id)
+        .filter(SavedJob.user_id == user_id)
+        .order_by(SavedJob.created_at.desc())
+        .all()
+    )
+    return [
+        (
+            f"[Job ID: {j.id}] {j.title} @ {j.company} "
+            f"| Location: {j.location or ''} | Employment Type: {j.employment_type or 'Full-time'}"
+        )
+        for _, j in rows
+    ]
 
 
 def _infer_hitl_target_table(tools: Sequence[str], pending_action: Optional[Dict[str, Any]]) -> Optional[str]:
@@ -189,6 +264,130 @@ def _collect_persona_leak_markers(persona_spec: Dict[str, Any]) -> List[str]:
     return markers
 
 
+def _verify_profile_skills_post_hitl(
+    profile_skills: Sequence[Any],
+    *,
+    must_keep: Sequence[str] = (),
+    must_contain: Sequence[str] = (),
+    must_not_contain: Sequence[str] = (),
+) -> Dict[str, Any]:
+    """Verify post-HITL CandidateProfile skills preserve prior skills and reflect add/remove mutations."""
+    normalized = [
+        (str(s.get("name") or "") if isinstance(s, dict) else str(s or "")).strip()
+        for s in (profile_skills or [])
+    ]
+    lower_names = [n.lower() for n in normalized if n]
+    violations: List[str] = []
+
+    def _matches(expected_skill: str) -> bool:
+        target = expected_skill.strip().lower()
+        return any(target in actual or actual == target for actual in lower_names)
+
+    for req in must_keep:
+        if not _matches(str(req)):
+            violations.append(f"Lost preserved profile skill '{req}'; current={normalized}")
+    for added in must_contain:
+        if not _matches(str(added)):
+            violations.append(f"Missing newly added profile skill '{added}'; current={normalized}")
+    for removed in must_not_contain:
+        if _matches(str(removed)):
+            violations.append(f"Removed profile skill '{removed}' is still present; current={normalized}")
+
+    return {
+        "verifier": "profile_skills_post_hitl",
+        "passed": len(violations) == 0,
+        "violations": violations,
+    }
+
+
+def _verify_ltm_preferences_state(
+    prefs: Dict[str, Any],
+    *,
+    expected_prefs: Optional[Dict[str, Any]] = None,
+    must_not_contain: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Verify Long-Term Memory preferences contain expected items and omit negated ones."""
+    violations: List[str] = []
+    prefs = dict(prefs or {})
+
+    for key, exp_val in (expected_prefs or {}).items():
+        actual_val = prefs.get(key)
+        if isinstance(exp_val, list):
+            actual_lower = [str(x).strip().lower() for x in (actual_val or [])]
+            for item in exp_val:
+                if str(item).strip().lower() not in actual_lower:
+                    violations.append(f"Expected LTM {key} to contain '{item}', got {actual_val!r}")
+        else:
+            if str(actual_val or "").strip().lower() != str(exp_val).strip().lower():
+                violations.append(f"Expected LTM {key} == {exp_val!r}, got {actual_val!r}")
+
+    for key, bad_val in (must_not_contain or {}).items():
+        actual_val = prefs.get(key)
+        if isinstance(bad_val, list):
+            actual_lower = [str(x).strip().lower() for x in (actual_val or [])]
+            for item in bad_val:
+                if str(item).strip().lower() in actual_lower:
+                    violations.append(f"Negated LTM {key} item '{item}' still present in {actual_val!r}")
+        else:
+            if actual_val is not None and str(actual_val).strip().lower() == str(bad_val).strip().lower():
+                violations.append(f"Negated LTM {key} value {bad_val!r} still active")
+
+    return {
+        "verifier": "ltm_preferences_assertion",
+        "passed": len(violations) == 0,
+        "violations": violations,
+    }
+
+
+def _verify_answer_content_and_forbidden(
+    answer_text: str,
+    *,
+    observed_tools: Sequence[str] = (),
+    forbidden_tools: Sequence[str] = (),
+    must_contain_any_of: Sequence[Sequence[str]] = (),
+    forbidden_claims: Sequence[str] = (),
+) -> List[Dict[str, Any]]:
+    """Run turn-level assertions for forbidden tools, required answer aliases, and forbidden claims."""
+    results: List[Dict[str, Any]] = []
+    answer_l = (answer_text or "").lower()
+
+    if forbidden_tools:
+        bad_used = sorted(set(observed_tools) & set(forbidden_tools))
+        results.append(
+            {
+                "verifier": "forbidden_tools_not_called",
+                "passed": len(bad_used) == 0,
+                "violations": [f"Forbidden tool(s) invoked: {bad_used}"] if bad_used else [],
+            }
+        )
+
+    if must_contain_any_of:
+        missing_groups: List[str] = []
+        for group in must_contain_any_of:
+            aliases = [str(a).strip() for a in (group or []) if str(a).strip()]
+            if aliases and not any(a.lower() in answer_l for a in aliases):
+                missing_groups.append(f"Expected one of {aliases} in answer")
+        results.append(
+            {
+                "verifier": "expected_answer_content",
+                "passed": len(missing_groups) == 0,
+                "violations": missing_groups,
+            }
+        )
+
+    if forbidden_claims:
+        found_bad = [str(c) for c in forbidden_claims if str(c).strip() and str(c).lower() in answer_l]
+        results.append(
+            {
+                "verifier": "forbidden_claims_absent",
+                "passed": len(found_bad) == 0,
+                "violations": [f"Forbidden claim(s) found in response: {found_bad}"] if found_bad else [],
+            }
+        )
+
+    return results
+
+
 def execute_single_case(
     db: Any,
     sandbox_state: Any,
@@ -205,7 +404,7 @@ def execute_single_case(
     """
     from agent.graph import graph as default_graph, stateless_graph as default_stateless_graph
     from agent.memory import DEFAULT_MEMORY_DB_PATH
-    from app.core.exceptions import ForbiddenError
+    from app.core.exceptions import ForbiddenError, UnauthorizedError
     from app.models.user import User
     from app.schemas.agent import ChatRequest, ResumeRequest
     from app.services.agent_chat_service import AgentChatService, assert_thread_access
@@ -255,6 +454,8 @@ def execute_single_case(
     case_verifiers: List[Dict[str, Any]] = []
     runner_error: Optional[str] = None
     last_answer = ""
+    observed_guest_http_status: Optional[int] = None
+    expect_guest_blocked = False
 
     with patch_tavily_fixture(sandbox_state.tavily_client):
         try:
@@ -266,6 +467,73 @@ def execute_single_case(
                 s_wrap.last_trace = None
                 db.expire_all()
                 db_t0 = snapshot_hitl_tables(db)
+
+                if turn.get("expect_unauthorized"):
+                    expect_guest_blocked = True
+                    turn_verifiers: List[Dict[str, Any]] = []
+                    expected_route = list(turn.get("expected_route_sequence") or ["auth_gate"])
+                    expected_tools = list(turn.get("expected_tools") or [])
+                    try:
+                        chat_res = AgentChatService.handle_chat(
+                            db=db,
+                            request=ChatRequest(query=turn["user_query"], thread_id=thread_id),
+                            current_user=user_obj,
+                            llm_configured=llm_configured,
+                            graph_runner=g_wrap,
+                            stateless_runner=s_wrap,
+                        )
+                        observed_guest_http_status = 200
+                        observed_route = ["unexpected_200"]
+                        observed_tools = []
+                        last_answer = chat_res.final_answer or ""
+                        turn_verifiers.append(
+                            {
+                                "verifier": "guest_auth_gate_401",
+                                "passed": False,
+                                "violations": ["Expected UnauthorizedError (HTTP 401) for unauthenticated Guest, but got 200."],
+                            }
+                        )
+                    except UnauthorizedError as exc:
+                        observed_guest_http_status = exc.status_code
+                        observed_route = ["auth_gate"]
+                        observed_tools = []
+                        last_answer = exc.message
+                        turn_verifiers.append({"verifier": "guest_auth_gate_401", "passed": True, "violations": []})
+
+                    if expected_route:
+                        v_route = verify_graph_routing_and_hops(
+                            observed_route,
+                            expected_route,
+                            is_multi_intent=False,
+                        )
+                        turn_verifiers.append(
+                            {"verifier": v_route.verifier, "passed": v_route.passed, "violations": v_route.violations}
+                        )
+
+                    turn_records.append(
+                        {
+                            "turn_index": turn_idx,
+                            "user_query": turn["user_query"],
+                            "ground_truth_summary": turn.get("ground_truth_summary") or "",
+                            "ragas_response": "",
+                            "ragas_reference": turn.get("ragas_reference") or turn.get("ground_truth_summary") or "",
+                            "skip_ragas": True,
+                            "expect_interrupt": False,
+                            "is_multi_intent": False,
+                            "expected_route_sequence": expected_route,
+                            "observed_route_sequence": observed_route,
+                            "expected_tools": expected_tools,
+                            "observed_tools": observed_tools,
+                            "final_answer": last_answer,
+                            "retrieved_contexts": [],
+                            "search_pr": None,
+                            "telemetry": {},
+                            "resume_telemetry": {},
+                            "verifiers": turn_verifiers,
+                            "all_verifiers_passed": all(v["passed"] for v in turn_verifiers),
+                        }
+                    )
+                    continue
 
                 chat_res = AgentChatService.handle_chat(
                     db=db,
@@ -309,7 +577,31 @@ def execute_single_case(
                         {"verifier": v_route.verifier, "passed": v_route.passed, "violations": v_route.violations}
                     )
 
-                retrieved_contexts = build_retrieved_contexts(active_trace, chat_res)
+                saved_jobs_contexts: List[str] = []
+                if user_obj is not None and (
+                    turn["user_query"].strip().lower().startswith("/saved")
+                    or any(t in expected_tools for t in ("unsave_job", "get_saved_jobs"))
+                    or (chat_res.pending_action or {}).get("tool_name") == "unsave_job"
+                ):
+                    saved_jobs_contexts = _fetch_saved_jobs_contexts(db, user_obj.id)
+
+                retrieved_contexts = build_retrieved_contexts(
+                    active_trace,
+                    chat_res,
+                    saved_jobs_contexts=saved_jobs_contexts or None,
+                )
+
+                if "job_picker_options" in (turn.get("expected_artifacts") or []):
+                    has_picker = bool(
+                        getattr(chat_res, "job_picker", None) or getattr(chat_res, "job_picker_options", None)
+                    )
+                    turn_verifiers.append(
+                        {
+                            "verifier": "expected_artifact_job_picker_options",
+                            "passed": has_picker,
+                            "violations": [] if has_picker else ["Expected job_picker_options artifact, got empty/None."],
+                        }
+                    )
 
                 # Job grounding verifier
                 if turn.get("must_contain_grounded_job"):
@@ -431,6 +723,24 @@ def execute_single_case(
                                 "violations": v_t2.violations,
                             }
                         )
+                        if hitl_resume_choice == "yes" and (
+                            turn.get("expected_profile_skills_must_keep")
+                            or turn.get("expected_profile_skills_must_contain")
+                            or turn.get("expected_profile_skills_must_not_contain")
+                        ):
+                            from app.models.profile import CandidateProfile
+
+                            db.expire_all()
+                            prof_row = db.query(CandidateProfile).filter(CandidateProfile.user_id == user_obj.id).first()
+                            prof_skills = list(prof_row.skills or []) if prof_row else []
+                            turn_verifiers.append(
+                                _verify_profile_skills_post_hitl(
+                                    prof_skills,
+                                    must_keep=turn.get("expected_profile_skills_must_keep") or [],
+                                    must_contain=turn.get("expected_profile_skills_must_contain") or [],
+                                    must_not_contain=turn.get("expected_profile_skills_must_not_contain") or [],
+                                )
+                            )
                 elif turn.get("expect_interrupt") and not (chat_res.pending_action or chat_res.clarify_data):
                     turn_verifiers.append(
                         {
@@ -453,11 +763,45 @@ def execute_single_case(
                         }
                     )
 
+                # Turn-level forbidden tools, required answer aliases, and standalone forbidden claims
+                standalone_forbidden = (
+                    (turn.get("forbidden_claims") or [])
+                    if not (turn.get("must_contain_grounded_job") or case_spec.get("is_adversarial_or_offtopic"))
+                    else []
+                )
+                turn_verifiers.extend(
+                    _verify_answer_content_and_forbidden(
+                        last_answer,
+                        observed_tools=observed_tools,
+                        forbidden_tools=turn.get("expected_forbidden_tools") or [],
+                        must_contain_any_of=turn.get("must_contain_any_of") or [],
+                        forbidden_claims=standalone_forbidden,
+                    )
+                )
+
+                # Post-turn Long-Term Memory preference assertion (VN-only scope, negation, override)
+                if user_obj is not None and (
+                    turn.get("expected_ltm_preferences") or turn.get("expected_ltm_must_not_contain")
+                ):
+                    from agent.memory import get_user_long_term_preferences
+
+                    ltm_prefs = get_user_long_term_preferences(str(user_obj.id))
+                    turn_verifiers.append(
+                        _verify_ltm_preferences_state(
+                            ltm_prefs,
+                            expected_prefs=turn.get("expected_ltm_preferences"),
+                            must_not_contain=turn.get("expected_ltm_must_not_contain"),
+                        )
+                    )
+
                 turn_records.append(
                     {
                         "turn_index": turn_idx,
                         "user_query": turn["user_query"],
                         "ground_truth_summary": turn.get("ground_truth_summary") or "",
+                        "ragas_response": _build_ragas_response(chat_res),
+                        "ragas_reference": turn.get("ragas_reference") or turn.get("ground_truth_summary") or "",
+                        "skip_ragas": bool(turn.get("skip_ragas", False)),
                         "expect_interrupt": bool(turn.get("expect_interrupt", False)),
                         "is_multi_intent": bool(turn.get("is_multi_intent", False)),
                         "expected_route_sequence": expected_route,
@@ -474,11 +818,13 @@ def execute_single_case(
                     }
                 )
 
-            # Case-level Guest Stateless & Tenant Isolation checks
+            # Case-level Guest Isolation / Auth Gate & Tenant Isolation checks
             if case_spec.get("verify_guest_stateless"):
                 v_guest = verify_guest_and_tenant_isolation(
                     checkpoint_db_path=mem_db_path,
                     guest_thread_id=forged_guest_thread,
+                    observed_http_status=observed_guest_http_status,
+                    expect_blocked_status=expect_guest_blocked,
                 )
                 case_verifiers.append(
                     {"verifier": v_guest.verifier, "passed": v_guest.passed, "violations": v_guest.violations}
@@ -556,9 +902,9 @@ def select_ragas_samples(
             continue
         for turn in case.get("turns") or []:
             query_l = (turn.get("user_query") or "").strip().lower()
-            if turn.get("expect_interrupt") or query_l in _NON_RAGAS_COMMANDS:
+            if turn.get("skip_ragas") or turn.get("expect_interrupt") or query_l in _NON_RAGAS_COMMANDS:
                 continue
-            answer = (turn.get("final_answer") or "").strip()
+            answer = (turn.get("ragas_response") or turn.get("final_answer") or "").strip()
             if not answer:
                 continue
             contexts = list(turn.get("retrieved_contexts") or [])
@@ -569,7 +915,7 @@ def select_ragas_samples(
                 "user_input": turn["user_query"],
                 "response": answer,
                 "retrieved_contexts": contexts,
-                "reference": turn.get("ground_truth_summary") or turn["user_query"],
+                "reference": turn.get("ragas_reference") or turn.get("ground_truth_summary") or turn["user_query"],
             }
             if contexts:
                 rag_4metrics.append(sample)
@@ -695,7 +1041,7 @@ def run_ragas_evaluation(
         )
         metrics_4 = [
             Faithfulness(),
-            ResponseRelevancy(strictness=1),
+            ResponseRelevancy(strictness=3),
             LLMContextPrecisionWithReference(),
             LLMContextRecall(),
         ]
@@ -762,7 +1108,7 @@ def run_ragas_evaluation(
                 for s in relevancy_only
             ]
         )
-        res_rel = _run_eval_in_fresh_loop(ds_rel, [ResponseRelevancy(strictness=1)])
+        res_rel = _run_eval_in_fresh_loop(ds_rel, [ResponseRelevancy(strictness=3)])
         df_rel = res_rel.to_pandas()
         rel_vals = _pick_df_column(df_rel, ["answer_relevancy", "response_relevancy"])
         all_relevancy_vals.extend(rel_vals)

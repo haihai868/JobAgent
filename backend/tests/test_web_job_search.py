@@ -319,12 +319,24 @@ def test_ac5_hybrid_mode_and_offline_tavily_safety(db_session):
     assert safe_res is not None
 
 
-def test_ac6_chatbot_websearch_routing_and_search_ctx():
-    """AC-6: /websearch command routes to job_search, extract_search_ctx captures search_jobs_on_web results."""
-    uid = str(uuid.uuid4())
-    cmd_res = supervisor({"messages": [HumanMessage(content="/websearch Golang Hanoi")], "user_id": uid, "hops": 0})
-    assert cmd_res.goto == "job_search"
-    assert "search_jobs_on_web" in cmd_res.update["messages"][0].content
+def test_ac6_chatbot_websearch_routing_and_search_ctx(db_session):
+    """AC-6: /websearch slash command invokes search_mode='web' and extract_search_ctx captures search_jobs_on_web results."""
+    from unittest.mock import patch
+    from app.schemas.job import JobSearchResponse
+    from app.services.agent_chat_service import AgentChatService
+
+    uid_obj = uuid.uuid4()
+    with patch("app.services.agent_chat_service.JobService.search_jobs") as mock_search:
+        mock_search.return_value = JobSearchResponse(items=[], total_items=0, page=1, page_size=5, total_pages=0)
+        res = AgentChatService._handle_slash_or_mock_turn(
+            db=db_session,
+            user_id=uid_obj,
+            thread_id=f"th_ws_{uuid.uuid4().hex[:6]}",
+            query="/websearch Golang Hanoi",
+        )
+    assert res is not None
+    assert mock_search.call_count == 1
+    assert mock_search.call_args.kwargs["request"].search_mode == "web"
 
     tool_out = search_jobs_on_web.invoke({"target_role": "Python", "page_size": 5})
     assert isinstance(tool_out, dict)

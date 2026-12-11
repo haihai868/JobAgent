@@ -80,10 +80,10 @@ async function extractErrorDetail(res: Response): Promise<string> {
   return `Lỗi máy chủ (${res.status})`;
 }
 
-export async function apiFetch<T>(
+export async function apiRawFetch(
   path: string,
   options: RequestInit & { skipAuthRetry?: boolean } = {},
-): Promise<T> {
+): Promise<Response> {
   const url = `${API_BASE}${path.startsWith('/') ? path : `/${path}`}`;
   const isFormData = options.body instanceof FormData;
 
@@ -122,6 +122,14 @@ export async function apiFetch<T>(
     throw new ApiError(res.status, detail);
   }
 
+  return res;
+}
+
+export async function apiFetch<T>(
+  path: string,
+  options: RequestInit & { skipAuthRetry?: boolean } = {},
+): Promise<T> {
+  const res = await apiRawFetch(path, options);
   if (res.status === 204) {
     return undefined as T;
   }

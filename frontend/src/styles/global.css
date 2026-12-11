@@ -1820,3 +1820,39 @@ a:hover {
     grid-template-columns: 1fr;
   }
 }
+
+.chat-status-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  background-color: var(--color-bg-elevated);
+  border: 1px solid var(--color-border-subtle);
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  line-height: 1.4;
+  align-self: flex-start;
+}
+
+.chat-status-spinner {
+  width: 13px;
+  height: 13px;
+  border: 1.75px solid var(--color-border-strong);
+  border-top-color: var(--color-brand-primary);
+  border-radius: 999px;
+  animation: chat-spin 0.75s linear infinite;
+  flex-shrink: 0;
+}
+
+@keyframes chat-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.chat-stopped-note {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  margin-top: -2px;
+}

@@ -1,12 +1,14 @@
+import asyncio
+import json
 import logging
 import re
 import threading
 import time
 import uuid
-from typing import Any, Dict, List, Literal, Optional, Tuple
-from fastapi import BackgroundTasks
+from typing import Any, AsyncIterator, Callable, Dict, List, Literal, Optional, Tuple
+from fastapi import BackgroundTasks, Request
 from sqlalchemy.orm import Session
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.types import Command
 
 from agent.checkpoint_adapter import get_checkpoint_adapter
@@ -30,9 +32,11 @@ from agent.memory import (
     save_user_long_term_preferences,
     summarize_incremental_window,
 )
+from app.core import database as db_module
 from app.core.database import use_db_session
 from app.core.exceptions import BadRequestError, ForbiddenError, InternalServerError, UnauthorizedError
-from app.core.text_utils import extract_skill_names
+from app.core.stream_progress import stream_progress_context
+from app.core.text_utils import extract_skill_names, extract_text_content
 from app.integrations.llm import get_active_llm_info, is_llm_configured
 from app.models.ai_log import AIExecutionStatus, AIRouteType
 from app.models.chat_history import ConversationThread
@@ -793,6 +797,16 @@ class AgentChatService:
 
             if not user_id or not thread_id:
                 result = stateless.invoke(initial_state, invoke_config) if invoke_config else stateless.invoke(initial_state)
+                if isinstance(result, dict) and result.get("__interrupt__"):
+                    interrupts = result["__interrupt__"]
+                    first_int = interrupts[0] if isinstance(interrupts, (list, tuple)) and interrupts else interrupts
+                    val = getattr(first_int, "value", first_int)
+                    clarify_msg = (
+                        str(val.get("message") or "").strip()
+                        if isinstance(val, dict)
+                        else str(val or "").strip()
+                    ) or "Bạn vui lòng cung cấp thêm tiêu chí tìm kiếm (vị trí, kỹ năng hoặc địa điểm) để tôi hỗ trợ chính xác hơn."
+                    return ChatResponse(final_answer=clarify_msg)
             else:
                 pre_snapshot = runner.get_state(config)
                 if pre_snapshot and getattr(pre_snapshot, "values", None):
@@ -903,6 +917,582 @@ class AgentChatService:
             logger.debug("background_summarization_skipped thread_id=%s err=%s", thread_id, exc)
 
     @classmethod
+    def _record_turn_telemetry(
+        cls,
+        *,
+        query: str,
+        user_id: uuid.UUID,
+        thread_id: Optional[str],
+        request_id: Optional[str],
+        started_at: float,
+        telemetry_cb: AITelemetryCallback,
+        telemetry_meta: Dict[str, Any],
+        response: Optional[ChatResponse] = None,
+        ttft_ms: Optional[int] = None,
+        cancelled: bool = False,
+    ) -> Tuple[Optional[uuid.UUID], str]:
+        """Compute final execution status/provider metadata and persist AIAgentLog."""
+        latency_ms = max(1, int((time.perf_counter() - started_at) * 1000))
+        route_type = telemetry_meta.get("route_type") or (
+            AIRouteType.SLASH.value
+            if query.strip().startswith("/")
+            else (AIRouteType.GRAPH_STATEFUL.value if (user_id and thread_id) else AIRouteType.GRAPH_STATELESS.value)
+        )
+        active_provider, active_model = get_active_llm_info()
+        llm_ready = bool(telemetry_meta.get("llm_ready"))
+        if telemetry_cb.llm_call_count > 0:
+            logged_provider = active_provider
+            logged_model = telemetry_cb.detected_model or active_model
+        elif route_type == AIRouteType.SLASH.value or not llm_ready:
+            logged_provider = "deterministic"
+            logged_model = None
+        else:
+            logged_provider = active_provider
+            logged_model = telemetry_cb.detected_model or active_model
+
+        captured_err = telemetry_meta.get("error") or telemetry_cb.last_error
+        err_type: Optional[str] = None
+        err_msg: Optional[str] = None
+        hitl_tool_name: Optional[str] = None
+        hitl_decision: Optional[str] = None
+
+        if cancelled:
+            exec_status = AIExecutionStatus.CANCELLED.value
+            if telemetry_meta.get("hitl_tool_name"):
+                hitl_tool_name = str(telemetry_meta["hitl_tool_name"])[:64]
+        elif captured_err is not None:
+            exec_status = AIExecutionStatus.ERROR.value
+            err_type, err_msg = classify_ai_exception(captured_err)
+        elif response is not None and response.pending_action:
+            exec_status = AIExecutionStatus.INTERRUPTED.value
+            if isinstance(response.pending_action, dict) and response.pending_action.get("tool_name"):
+                hitl_tool_name = str(response.pending_action["tool_name"])[:64]
+            hitl_decision = "PENDING"
+        elif response is not None and response.clarify_data:
+            exec_status = AIExecutionStatus.INTERRUPTED.value
+        else:
+            exec_status = AIExecutionStatus.SUCCESS.value
+
+        in_tok, out_tok, tot_tok = telemetry_cb.snapshot_tokens()
+        log_id = AITelemetryService.record_log(
+            route_type=route_type,
+            latency_ms=latency_ms,
+            ttft_ms=ttft_ms,
+            status=exec_status,
+            request_id=request_id,
+            thread_id=thread_id,
+            user_id=user_id,
+            command_or_intent=cls._extract_command_or_intent(query),
+            llm_provider=logged_provider,
+            llm_model=logged_model,
+            tool_calls=list(telemetry_cb.tool_calls),
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            total_tokens=tot_tok,
+            error_type=err_type,
+            error_message=err_msg,
+            hitl_tool_name=hitl_tool_name,
+            hitl_decision=hitl_decision,
+            langsmith_run_id=telemetry_cb.root_run_id,
+        )
+        return log_id, exec_status
+
+    @staticmethod
+    def _extract_streamable_token_text(
+        msg_chunk: Any,
+        metadata: Any,
+        *,
+        is_multi_intent_active: bool = False,
+    ) -> Tuple[Optional[str], Optional[str]]:
+        """
+        Filter LangGraph `messages` chunks strictly so internal supervisor routing JSON,
+        tool-call args, and Tier-2 structured outputs never leak into SSE `token` events.
+        Returns `(token_text, source_node)` or `(None, None)`.
+        """
+        if not isinstance(msg_chunk, AIMessage):
+            return None, None
+        if getattr(msg_chunk, "tool_call_chunks", None) or getattr(msg_chunk, "tool_calls", None):
+            return None, None
+
+        meta = metadata if isinstance(metadata, dict) else {}
+        tags = set(meta.get("tags") or [])
+        if "internal_structured" in tags or "ls_structured_output_format" in meta:
+            return None, None
+
+        node = str(meta.get("langgraph_node") or "")
+        if node not in {"responder", "job_search", "analysis"}:
+            return None, None
+        if node == "analysis" and "final_answer" not in tags:
+            return None, None
+        if node == "job_search" and is_multi_intent_active:
+            return None, None
+
+        text = extract_text_content(getattr(msg_chunk, "content", ""))
+        if not text:
+            return None, None
+        return text, node
+
+    @classmethod
+    def prepare_stream_turn(
+        cls,
+        db: Session,
+        request: ChatRequest,
+        current_user: Optional[User],
+    ) -> Tuple[uuid.UUID, Optional[str]]:
+        """Validate authentication and thread ownership before opening an SSE StreamingResponse."""
+        if current_user is None:
+            raise UnauthorizedError("Vui lòng đăng nhập để sử dụng Chatbot AI.")
+        effective_thread_id = (
+            request.thread_id.strip()
+            if (request.thread_id and request.thread_id.strip())
+            else None
+        )
+        if effective_thread_id:
+            assert_thread_access(db, effective_thread_id, current_user)
+        return current_user.id, effective_thread_id
+
+    @classmethod
+    async def stream_chat_events(
+        cls,
+        *,
+        request: ChatRequest,
+        user_id: uuid.UUID,
+        effective_thread_id: Optional[str],
+        http_request: Request,
+        request_id: Optional[str] = None,
+        llm_configured: Optional[bool] = None,
+        graph_runner: Any = None,
+        stateless_runner: Any = None,
+        history_service: Any = None,
+        session_factory: Optional[Callable[[], Session]] = None,
+    ) -> AsyncIterator[str]:
+        """
+        Execute a Chatbot AI turn in a background worker thread and stream SSE frames
+        (`status`, `token`, `final_result`, `error`, `done`, plus 15s keep-alive comments).
+        """
+        loop = asyncio.get_running_loop()
+        event_queue: asyncio.Queue[Optional[Tuple[str, Dict[str, Any]]]] = asyncio.Queue()
+        cancel_event = threading.Event()
+        emit_lock = threading.Lock()
+        started_at = time.perf_counter()
+        first_event_ms_box: List[Optional[int]] = [None]
+        last_status_stage_box: List[Optional[str]] = [None]
+
+        def _push_event(ev_name: str, payload: Dict[str, Any]) -> None:
+            with emit_lock:
+                if cancel_event.is_set() and ev_name != "done":
+                    return
+                if ev_name in {"status", "token", "final_result"} and first_event_ms_box[0] is None:
+                    first_event_ms_box[0] = max(1, int((time.perf_counter() - started_at) * 1000))
+                loop.call_soon_threadsafe(event_queue.put_nowait, (ev_name, payload))
+
+        def _emit_status(stage: str, message: str) -> None:
+            with emit_lock:
+                if cancel_event.is_set() or last_status_stage_box[0] == stage:
+                    return
+                last_status_stage_box[0] = stage
+            _push_event("status", {"stage": stage, "message": message})
+
+        def _worker() -> None:
+            factory = session_factory or db_module.SessionLocal
+            stream_db: Optional[Session] = None
+            telemetry_cb = AITelemetryCallback()
+            telemetry_meta: Dict[str, Any] = {}
+            response: Optional[ChatResponse] = None
+
+            query = request.query.strip()
+            query_lower = query.lower()
+            runner = graph_runner or graph
+            stateless = stateless_runner or stateless_graph
+
+            try:
+                stream_db = factory()
+                with use_db_session(stream_db), telemetry_callback_context(telemetry_cb):
+                    llm_ready = is_llm_configured() if llm_configured is None else llm_configured
+                    telemetry_meta["llm_ready"] = bool(llm_ready)
+
+                    if query.startswith("/") or not llm_ready:
+                        telemetry_meta["route_type"] = (
+                            AIRouteType.SLASH.value
+                            if query.startswith("/")
+                            else (
+                                AIRouteType.GRAPH_STATEFUL.value
+                                if effective_thread_id
+                                else AIRouteType.GRAPH_STATELESS.value
+                            )
+                        )
+                        progress_ctx = stream_progress_context(_emit_status if llm_ready else None)
+                        with progress_ctx:
+                            response = cls._handle_slash_or_mock_turn(
+                                db=stream_db,
+                                user_id=user_id,
+                                thread_id=effective_thread_id,
+                                query=query,
+                                graph_runner=runner,
+                            )
+                    else:
+                        if effective_thread_id:
+                            extract_and_save_user_preferences(str(user_id), query)
+
+                        telemetry_meta["route_type"] = (
+                            AIRouteType.GRAPH_STATEFUL.value
+                            if effective_thread_id
+                            else AIRouteType.GRAPH_STATELESS.value
+                        )
+                        config: Optional[Dict[str, Any]] = (
+                            {"configurable": {"thread_id": effective_thread_id}} if effective_thread_id else None
+                        )
+                        invoke_config: Dict[str, Any] = dict(config) if config else {}
+                        invoke_config["callbacks"] = [telemetry_cb]
+
+                        initial_state: Dict[str, Any] = {
+                            "messages": [HumanMessage(content=query)],
+                            "user_id": str(user_id),
+                            "thread_id": effective_thread_id,
+                            "user_query": query,
+                            "job_picker_options": None,
+                            "fit_analysis": None,
+                            "skill_gap_analysis": None,
+                            "job_comparison": None,
+                            "cv_draft": None,
+                            "hops": 0,
+                            "error": None,
+                            "is_multi_intent": False,
+                            "next": None,
+                            "pending_action": None,
+                            "hitl_confirmed": None,
+                        }
+
+                        active_runner = runner if effective_thread_id else stateless
+                        graph_input: Any = initial_state
+                        prev_msg_count = 0
+
+                        if effective_thread_id and config is not None:
+                            pre_snapshot = runner.get_state(config)
+                            if pre_snapshot and getattr(pre_snapshot, "values", None):
+                                prev_msg_count = len(pre_snapshot.values.get("messages") or [])
+                            if pre_snapshot and getattr(pre_snapshot, "tasks", None):
+                                first_task = pre_snapshot.tasks[0]
+                                if getattr(first_task, "interrupts", None):
+                                    int_val = first_task.interrupts[0].value
+                                    if (
+                                        isinstance(int_val, dict)
+                                        and "missing_fields" in int_val
+                                        and not (int_val.get("pending_action") or int_val.get("action"))
+                                    ):
+                                        graph_input = Command(resume=query)
+
+                        with stream_progress_context(_emit_status):
+                            _emit_status("routing", "Đang phân tích yêu cầu...")
+
+                            accumulated_state: Dict[str, Any] = dict(initial_state)
+                            accumulated_state["messages"] = list(initial_state["messages"])
+                            is_multi_intent_active = False
+                            streamed_tokens: List[str] = []
+                            has_streamed_final = False
+                            used_fallback_invoke = False
+
+                            if hasattr(active_runner, "stream"):
+                                try:
+                                    stream_iter = active_runner.stream(
+                                        graph_input,
+                                        invoke_config,
+                                        stream_mode=["updates", "messages"],
+                                    )
+                                    for item in stream_iter:
+                                        if cancel_event.is_set():
+                                            break
+                                        if not (isinstance(item, tuple) and len(item) == 2):
+                                            continue
+                                        mode, payload = item
+
+                                        if mode == "messages":
+                                            if isinstance(payload, tuple) and len(payload) == 2:
+                                                msg_chunk, meta = payload
+                                            else:
+                                                msg_chunk, meta = payload, {}
+                                            tok, src_node = cls._extract_streamable_token_text(
+                                                msg_chunk,
+                                                meta,
+                                                is_multi_intent_active=is_multi_intent_active,
+                                            )
+                                            if tok and not (src_node != "responder" and has_streamed_final):
+                                                streamed_tokens.append(tok)
+                                                _push_event("token", {"content": tok})
+                                                if src_node == "responder":
+                                                    has_streamed_final = True
+
+                                        elif mode == "updates" and isinstance(payload, dict):
+                                            if "__interrupt__" in payload:
+                                                accumulated_state["__interrupt__"] = payload["__interrupt__"]
+                                                continue
+                                            for node_name, node_upd in payload.items():
+                                                if not isinstance(node_upd, dict):
+                                                    continue
+                                                for k, v in node_upd.items():
+                                                    if k == "messages" and isinstance(v, list):
+                                                        accumulated_state["messages"].extend(v)
+                                                    else:
+                                                        accumulated_state[k] = v
+
+                                                if node_name == "supervisor":
+                                                    is_multi_intent_active = bool(
+                                                        node_upd.get("is_multi_intent", is_multi_intent_active)
+                                                    )
+                                                    next_node = node_upd.get("next")
+                                                    if next_node == "job_search":
+                                                        _emit_status("searching_db", "Đang tìm kiếm việc làm phù hợp...")
+                                                    elif next_node == "analysis":
+                                                        _emit_status("analyzing", "Đang phân tích dữ liệu ứng tuyển...")
+                                                    elif next_node == "write_db_agent":
+                                                        _emit_status("preparing_confirm", "Đang chuẩn bị thao tác cần xác nhận...")
+                                                    elif next_node == "clarify":
+                                                        _emit_status("checking_info", "Đang kiểm tra thông tin cần bổ sung...")
+                                                    elif next_node == "FINISH":
+                                                        _emit_status("writing_response", "Đang soạn phản hồi...")
+                                                elif node_name in {"job_search", "analysis", "write_db_agent"}:
+                                                    if node_upd.get("next") == "FINISH":
+                                                        # Passthrough workers skip responder LLM call; only show status for multi-intent synthesis
+                                                        if is_multi_intent_active:
+                                                            _emit_status("writing_response", "Đang soạn phản hồi...")
+                                except TypeError:
+                                    used_fallback_invoke = True
+                            else:
+                                used_fallback_invoke = True
+
+                            if used_fallback_invoke and not cancel_event.is_set():
+                                accumulated_state = active_runner.invoke(graph_input, invoke_config)
+
+                            if not cancel_event.is_set():
+                                telemetry_cb.ingest_graph_result_if_needed(
+                                    accumulated_state,
+                                    prev_msg_count=prev_msg_count,
+                                )
+
+                                if effective_thread_id and config is not None:
+                                    state_snapshot = runner.get_state(config)
+                                    interrupt_resp = cls._build_interrupt_chat_response(
+                                        stream_db,
+                                        user_id,
+                                        state_snapshot,
+                                    )
+                                    if interrupt_resp is not None:
+                                        response = interrupt_resp
+                                elif accumulated_state.get("__interrupt__"):
+                                    interrupts = accumulated_state["__interrupt__"]
+                                    first_int = (
+                                        interrupts[0]
+                                        if isinstance(interrupts, (list, tuple)) and interrupts
+                                        else interrupts
+                                    )
+                                    val = getattr(first_int, "value", first_int)
+                                    clarify_msg = (
+                                        str(val.get("message") or "").strip()
+                                        if isinstance(val, dict)
+                                        else str(val or "").strip()
+                                    ) or "Bạn vui lòng cung cấp thêm tiêu chí tìm kiếm (vị trí, kỹ năng hoặc địa điểm) để tôi hỗ trợ chính xác hơn."
+                                    response = ChatResponse(final_answer=clarify_msg)
+
+                                if response is None:
+                                    snap_vals = None
+                                    if effective_thread_id and config is not None:
+                                        snap_now = runner.get_state(config)
+                                        snap_vals = getattr(snap_now, "values", None)
+                                    final_vals = snap_vals if isinstance(snap_vals, dict) and snap_vals else accumulated_state
+
+                                    msgs = final_vals.get("messages") or []
+                                    last_msg = msgs[-1] if msgs else None
+                                    answer = (
+                                        str(final_vals.get("final_answer") or "")
+                                        or (extract_text_content(getattr(last_msg, "content", "")) if last_msg else "")
+                                        or "".join(streamed_tokens)
+                                        or "Thao tác đã được hoàn tất."
+                                    )
+                                    result_ctx = final_vals.get("search_ctx")
+                                    raw_picker = final_vals.get("job_picker_options")
+                                    picker_payload = JobPickerPayload(**raw_picker) if raw_picker else None
+                                    ref_ids, ctx_options, ctx_source = cls._build_ctx_response_fields(
+                                        stream_db, user_id, result_ctx
+                                    )
+                                    if query_lower in {"/clear", "/reset", "/clear all", "/reset all"}:
+                                        ref_ids, ctx_options, ctx_source = [], [], None
+
+                                    response = ChatResponse(
+                                        final_answer=answer,
+                                        fit_analysis=final_vals.get("fit_analysis"),
+                                        skill_gap_analysis=final_vals.get("skill_gap_analysis"),
+                                        job_comparison=final_vals.get("job_comparison"),
+                                        cv_draft=final_vals.get("cv_draft"),
+                                        job_picker=picker_payload,
+                                        referenced_job_ids=ref_ids,
+                                        search_context_jobs=ctx_options,
+                                        search_context_source=ctx_source,
+                                    )
+
+                    if cancel_event.is_set():
+                        log_id, _ = cls._record_turn_telemetry(
+                            query=request.query,
+                            user_id=user_id,
+                            thread_id=effective_thread_id,
+                            request_id=request_id,
+                            started_at=started_at,
+                            telemetry_cb=telemetry_cb,
+                            telemetry_meta=telemetry_meta,
+                            cancelled=True,
+                            ttft_ms=first_event_ms_box[0],
+                        )
+                        _push_event(
+                            "done",
+                            {
+                                "status": AIExecutionStatus.CANCELLED.value,
+                                "log_id": str(log_id) if log_id else None,
+                                "ttft_ms": first_event_ms_box[0],
+                            },
+                        )
+                        return
+
+                    if response is None:
+                        response = ChatResponse(
+                            final_answer="Thao tác đã được hoàn tất."
+                        )
+
+                    effective_ttft = (
+                        first_event_ms_box[0]
+                        if first_event_ms_box[0] is not None
+                        else max(1, int((time.perf_counter() - started_at) * 1000))
+                    )
+                    log_id, exec_status = cls._record_turn_telemetry(
+                        query=request.query,
+                        user_id=user_id,
+                        thread_id=effective_thread_id,
+                        request_id=request_id,
+                        started_at=started_at,
+                        telemetry_cb=telemetry_cb,
+                        telemetry_meta=telemetry_meta,
+                        response=response,
+                        ttft_ms=effective_ttft,
+                    )
+                    if log_id is not None:
+                        response.log_id = str(log_id)
+                    response.ttft_ms = effective_ttft
+
+                    if effective_thread_id:
+                        is_clear = query_lower in {"/clear", "/reset", "/clear all", "/reset all"}
+                        latest_ctx = cls._load_thread_search_ctx(effective_thread_id, graph_runner=runner)
+                        hist = history_service or ChatHistoryService
+                        hist.record_turn(
+                            db=stream_db,
+                            user_id=user_id,
+                            thread_id=effective_thread_id,
+                            user_query=query,
+                            response_payload=response.model_dump(mode="json", exclude_none=True),
+                            search_ctx=latest_ctx,
+                            clear_search_ctx=is_clear,
+                        )
+                        if not is_clear:
+                            threading.Thread(
+                                target=cls.run_post_turn_summarization,
+                                args=(effective_thread_id, runner),
+                                daemon=True,
+                            ).start()
+
+                    _push_event("final_result", response.model_dump(mode="json"))
+                    _push_event(
+                        "done",
+                        {
+                            "status": exec_status,
+                            "log_id": response.log_id,
+                            "ttft_ms": response.ttft_ms,
+                        },
+                    )
+            except Exception as exc:
+                telemetry_meta["error"] = exc
+                logger.exception(
+                    "agent_stream_failed thread_id=%s user_id=%s query=%s",
+                    effective_thread_id,
+                    user_id,
+                    query,
+                )
+                is_cancelled = cancel_event.is_set()
+                effective_ttft = first_event_ms_box[0]
+                log_id, exec_status = cls._record_turn_telemetry(
+                    query=request.query,
+                    user_id=user_id,
+                    thread_id=effective_thread_id,
+                    request_id=request_id,
+                    started_at=started_at,
+                    telemetry_cb=telemetry_cb,
+                    telemetry_meta=telemetry_meta,
+                    cancelled=is_cancelled,
+                    ttft_ms=effective_ttft,
+                )
+                if not is_cancelled:
+                    _push_event(
+                        "error",
+                        {
+                            "code": "STREAM_EXECUTION_ERROR",
+                            "message": (
+                                "Xin lỗi, hệ thống tạm thời gặp sự cố khi xử lý yêu cầu của bạn. "
+                                "Vui lòng thử lại sau giây lát."
+                            ),
+                        },
+                    )
+                _push_event(
+                    "done",
+                    {
+                        "status": AIExecutionStatus.CANCELLED.value if is_cancelled else exec_status,
+                        "log_id": str(log_id) if log_id else None,
+                        "ttft_ms": effective_ttft,
+                    },
+                )
+            finally:
+                if stream_db is not None:
+                    try:
+                        stream_db.close()
+                    except Exception:
+                        pass
+                loop.call_soon_threadsafe(event_queue.put_nowait, None)
+
+        worker = threading.Thread(target=_worker, name=f"sse-chat-{uuid.uuid4().hex[:8]}", daemon=True)
+        worker.start()
+
+        stream_completed = False
+        idle_ticks = 0
+        try:
+            while True:
+                if await http_request.is_disconnected():
+                    cancel_event.set()
+                    break
+                try:
+                    item = await asyncio.wait_for(event_queue.get(), timeout=0.5)
+                    idle_ticks = 0
+                except asyncio.TimeoutError:
+                    idle_ticks += 1
+                    if await http_request.is_disconnected():
+                        cancel_event.set()
+                        break
+                    if idle_ticks >= 30:
+                        idle_ticks = 0
+                        yield ": keep-alive\n\n"
+                    continue
+
+                if item is None:
+                    stream_completed = True
+                    break
+
+                ev_name, ev_data = item
+                yield f"event: {ev_name}\ndata: {json.dumps(ev_data, ensure_ascii=False)}\n\n"
+                if ev_name == "done":
+                    stream_completed = True
+                    break
+        except asyncio.CancelledError:
+            cancel_event.set()
+            raise
+        finally:
+            if not stream_completed:
+                cancel_event.set()
+
+    @classmethod
     def handle_chat(
         cls,
         db: Session,
@@ -917,7 +1507,9 @@ class AgentChatService:
         history_service: Any = None,
     ) -> ChatResponse:
         """Orchestrate ownership validation, chat dispatch, telemetry capture, history persistence, and summarization."""
-        user_id = current_user.id if current_user else None
+        if current_user is None:
+            raise UnauthorizedError("Vui lòng đăng nhập để sử dụng Chatbot AI.")
+        user_id = current_user.id
         effective_thread_id = (
             request.thread_id.strip()
             if (current_user and request.thread_id and request.thread_id.strip())
@@ -942,63 +1534,15 @@ class AgentChatService:
                 telemetry_meta=telemetry_meta,
             )
 
-        latency_ms = max(1, int((time.perf_counter() - started_at) * 1000))
-        route_type = telemetry_meta.get("route_type") or (
-            AIRouteType.SLASH.value
-            if request.query.strip().startswith("/")
-            else (AIRouteType.GRAPH_STATEFUL.value if (user_id and effective_thread_id) else AIRouteType.GRAPH_STATELESS.value)
-        )
-        active_provider, active_model = get_active_llm_info()
-        llm_ready = bool(telemetry_meta.get("llm_ready"))
-        if telemetry_cb.llm_call_count > 0:
-            logged_provider = active_provider
-            logged_model = telemetry_cb.detected_model or active_model
-        elif route_type == AIRouteType.SLASH.value or not llm_ready:
-            logged_provider = "deterministic"
-            logged_model = None
-        else:
-            logged_provider = active_provider
-            logged_model = telemetry_cb.detected_model or active_model
-
-        captured_err = telemetry_meta.get("error") or telemetry_cb.last_error
-        err_type: Optional[str] = None
-        err_msg: Optional[str] = None
-        hitl_tool_name: Optional[str] = None
-        hitl_decision: Optional[str] = None
-
-        if captured_err is not None:
-            exec_status = AIExecutionStatus.ERROR.value
-            err_type, err_msg = classify_ai_exception(captured_err)
-        elif response.pending_action:
-            exec_status = AIExecutionStatus.INTERRUPTED.value
-            if isinstance(response.pending_action, dict) and response.pending_action.get("tool_name"):
-                hitl_tool_name = str(response.pending_action["tool_name"])[:64]
-            hitl_decision = "PENDING"
-        elif response.clarify_data:
-            exec_status = AIExecutionStatus.INTERRUPTED.value
-        else:
-            exec_status = AIExecutionStatus.SUCCESS.value
-
-        in_tok, out_tok, tot_tok = telemetry_cb.snapshot_tokens()
-        log_id = AITelemetryService.record_log(
-            route_type=route_type,
-            latency_ms=latency_ms,
-            status=exec_status,
-            request_id=request_id,
-            thread_id=effective_thread_id,
+        log_id, _ = cls._record_turn_telemetry(
+            query=request.query,
             user_id=user_id,
-            command_or_intent=cls._extract_command_or_intent(request.query),
-            llm_provider=logged_provider,
-            llm_model=logged_model,
-            tool_calls=list(telemetry_cb.tool_calls),
-            input_tokens=in_tok,
-            output_tokens=out_tok,
-            total_tokens=tot_tok,
-            error_type=err_type,
-            error_message=err_msg,
-            hitl_tool_name=hitl_tool_name,
-            hitl_decision=hitl_decision,
-            langsmith_run_id=telemetry_cb.root_run_id,
+            thread_id=effective_thread_id,
+            request_id=request_id,
+            started_at=started_at,
+            telemetry_cb=telemetry_cb,
+            telemetry_meta=telemetry_meta,
+            response=response,
         )
         if log_id is not None:
             response.log_id = str(log_id)
@@ -1257,6 +1801,8 @@ class AgentChatService:
         graph_runner: Any = None,
     ) -> Dict[str, Any]:
         """Return multi-tier memory state (short-term window stats + long-term user preferences)."""
+        if current_user is None:
+            raise UnauthorizedError("Vui lòng đăng nhập để sử dụng Chatbot AI.")
         clean_thread_id = thread_id.strip() if thread_id and thread_id.strip() else None
         if clean_thread_id:
             assert_thread_access(db, clean_thread_id, current_user)
@@ -1308,7 +1854,7 @@ class AgentChatService:
     ) -> Dict[str, Any]:
         """Persist explicit long-term user preference updates."""
         if not current_user:
-            return {"message": "Cần đăng nhập để lưu sở thích dài hạn", "preferences": {}}
+            raise UnauthorizedError("Vui lòng đăng nhập để lưu sở thích dài hạn.")
         update_data = {k: v for k, v in request.model_dump().items() if v is not None}
         saved = save_user_long_term_preferences(str(current_user.id), update_data)
         return {"message": "Cập nhật sở thích dài hạn thành công", "preferences": saved}

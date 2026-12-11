@@ -1,10 +1,11 @@
 from typing import Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, Request
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from agent.agents.write_db_agent import TOOL_MAP as WRITE_DB_TOOL_MAP
 from agent.graph import graph, stateless_graph, memory as graph_checkpointer
-from app.api.deps import get_current_user, get_current_user_optional
+from app.api.deps import get_current_user
 from app.core.database import get_db
 from app.core.rate_limit import rate_limit_chat
 from app.integrations.llm import is_llm_configured
@@ -34,7 +35,7 @@ def chat_with_agent(
     http_request: Request,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    current_user: User = Depends(get_current_user),
 ):
     """Handle multi-turn Chatbot AI interactions, slash commands, analysis, and history persistence."""
     return AgentChatService.handle_chat(
@@ -47,6 +48,41 @@ def chat_with_agent(
         graph_runner=graph,
         stateless_runner=stateless_graph,
         history_service=ChatHistoryService,
+    )
+
+
+@router.post("/chat/stream", dependencies=[Depends(rate_limit_chat)])
+async def stream_chat_with_agent(
+    request: ChatRequest,
+    http_request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Stream Chatbot AI status updates, real LLM tokens, and structured final_result over SSE."""
+    user_id, effective_thread_id = AgentChatService.prepare_stream_turn(
+        db=db,
+        request=request,
+        current_user=current_user,
+    )
+    event_gen = AgentChatService.stream_chat_events(
+        request=request,
+        user_id=user_id,
+        effective_thread_id=effective_thread_id,
+        http_request=http_request,
+        request_id=getattr(http_request.state, "request_id", None),
+        llm_configured=is_llm_configured(),
+        graph_runner=graph,
+        stateless_runner=stateless_graph,
+        history_service=ChatHistoryService,
+    )
+    return StreamingResponse(
+        event_gen,
+        media_type="text/event-stream; charset=utf-8",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 
@@ -73,7 +109,7 @@ def resume_agent_action(
 def submit_agent_feedback(
     payload: AgentFeedbackRequest,
     db: Session = Depends(get_db),
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    current_user: User = Depends(get_current_user),
 ):
     """Submit or update user satisfaction feedback (UP/DOWN) for a Chatbot AI turn."""
     return AITelemetryService.submit_feedback(
@@ -125,7 +161,7 @@ def delete_chat_thread(
 def get_agent_memory(
     thread_id: Optional[str] = None,
     db: Session = Depends(get_db),
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    current_user: User = Depends(get_current_user),
 ):
     """Retrieve short-term and long-term memory state for UI inspection."""
     return AgentChatService.get_memory_state(
@@ -139,7 +175,7 @@ def get_agent_memory(
 @router.post("/memory/preferences")
 def update_user_preferences_endpoint(
     request: PreferencesUpdateRequest,
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    current_user: User = Depends(get_current_user),
 ):
     """Update user long-term preferences directly from the UI."""
     return AgentChatService.update_preferences(current_user=current_user, request=request)

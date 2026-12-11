@@ -29,6 +29,7 @@ class AdminAIMetricsSummary(BaseModel):
     success_calls: int
     interrupted_calls: int
     error_calls: int
+    cancelled_calls: int = 0
     error_rate_pct: float
     total_input_tokens: int
     total_output_tokens: int
@@ -36,6 +37,8 @@ class AdminAIMetricsSummary(BaseModel):
     avg_latency_ms: float
     p50_latency_ms: float
     p95_latency_ms: float
+    ttft_p50_ms: Optional[float] = None
+    ttft_p95_ms: Optional[float] = None
 
 
 class AdminAIProviderStat(BaseModel):
@@ -116,6 +119,7 @@ class AdminAILogItem(BaseModel):
     output_tokens: Optional[int] = None
     total_tokens: Optional[int] = None
     latency_ms: int
+    ttft_ms: Optional[int] = None
     status: str
     error_type: Optional[str] = None
     error_message: Optional[str] = None

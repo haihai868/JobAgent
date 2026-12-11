@@ -11,6 +11,10 @@ class JobSearchRequest(BaseModel):
     experience_level: Optional[str] = Field(None, description="Experience level (intern, junior, etc.)")
     employment_type: Optional[str] = Field(None, description="Employment type (Full-time, Part-time, etc.)")
     skills: Optional[List[str]] = Field(default_factory=list, description="List of skills to filter by")
+    skills_match_mode: Literal["all", "any"] = Field(
+        default="any",
+        description="How multiple skills are matched: 'all' requires every listed skill (AND), 'any' matches at least one skill (OR).",
+    )
     remote: Optional[bool] = Field(None, description="Filter for remote jobs")
     min_salary: Optional[int] = Field(None, ge=0, description="Minimum monthly salary filter in salary_currency")
     max_salary: Optional[int] = Field(None, ge=0, description="Maximum monthly salary filter in salary_currency")

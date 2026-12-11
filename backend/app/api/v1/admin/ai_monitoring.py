@@ -37,7 +37,7 @@ def list_admin_ai_logs(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     days: Optional[int] = Query(default=None, ge=1, le=90),
-    exec_status: Optional[Literal["SUCCESS", "INTERRUPTED", "ERROR"]] = Query(
+    exec_status: Optional[Literal["SUCCESS", "INTERRUPTED", "ERROR", "CANCELLED"]] = Query(
         default=None, alias="status"
     ),
     route_type: Optional[Literal["slash", "graph_stateful", "graph_stateless", "hitl_resume"]] = Query(

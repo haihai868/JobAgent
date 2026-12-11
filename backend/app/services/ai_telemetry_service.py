@@ -364,6 +364,7 @@ class AITelemetryService:
         *,
         route_type: str,
         latency_ms: int,
+        ttft_ms: Optional[int] = None,
         status: str = AIExecutionStatus.SUCCESS.value,
         request_id: Optional[str] = None,
         thread_id: Optional[str] = None,
@@ -419,6 +420,7 @@ class AITelemetryService:
                 output_tokens=output_tokens,
                 total_tokens=total_tokens,
                 latency_ms=max(1, int(latency_ms)),
+                ttft_ms=max(1, int(ttft_ms)) if ttft_ms is not None else None,
                 status=str(status).strip().upper()[:32],
                 error_type=str(error_type).strip().upper()[:64] if error_type else None,
                 error_message=clean_err_msg,
@@ -539,10 +541,12 @@ class AITelemetryService:
         success_calls = 0
         interrupted_calls = 0
         error_calls = 0
+        cancelled_calls = 0
         total_input_tokens = 0
         total_output_tokens = 0
         total_tokens = 0
         latencies: List[int] = []
+        ttft_values: List[int] = []
 
         prov_acc: Dict[str, Dict[str, Any]] = defaultdict(
             lambda: {"calls": 0, "error_calls": 0, "total_tokens": 0, "lat_sum": 0}
@@ -570,6 +574,8 @@ class AITelemetryService:
                 success_calls += 1
             elif st == AIExecutionStatus.INTERRUPTED.value:
                 interrupted_calls += 1
+            elif st == AIExecutionStatus.CANCELLED.value:
+                cancelled_calls += 1
             elif st == AIExecutionStatus.ERROR.value:
                 error_calls += 1
                 err_key = (item.error_type or AIErrorType.GRAPH_ERROR.value).upper()
@@ -584,6 +590,8 @@ class AITelemetryService:
             total_output_tokens += out
             total_tokens += tot
             latencies.append(lat)
+            if item.ttft_ms is not None:
+                ttft_values.append(max(1, int(item.ttft_ms)))
 
             prov_key = (item.llm_provider or "deterministic").lower()
             prov_acc[prov_key]["calls"] += 1
@@ -706,6 +714,7 @@ class AITelemetryService:
                 success_calls=success_calls,
                 interrupted_calls=interrupted_calls,
                 error_calls=error_calls,
+                cancelled_calls=cancelled_calls,
                 error_rate_pct=error_rate_pct,
                 total_input_tokens=total_input_tokens,
                 total_output_tokens=total_output_tokens,
@@ -713,6 +722,8 @@ class AITelemetryService:
                 avg_latency_ms=avg_latency,
                 p50_latency_ms=compute_percentile(latencies, 50),
                 p95_latency_ms=compute_percentile(latencies, 95),
+                ttft_p50_ms=compute_percentile(ttft_values, 50) if ttft_values else None,
+                ttft_p95_ms=compute_percentile(ttft_values, 95) if ttft_values else None,
             ),
             by_provider=by_provider,
             by_route=by_route,
@@ -825,6 +836,7 @@ class AITelemetryService:
                     output_tokens=log_obj.output_tokens,
                     total_tokens=log_obj.total_tokens,
                     latency_ms=int(log_obj.latency_ms or 0),
+                    ttft_ms=int(log_obj.ttft_ms) if log_obj.ttft_ms is not None else None,
                     status=log_obj.status,
                     error_type=log_obj.error_type,
                     error_message=log_obj.error_message,

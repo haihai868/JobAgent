@@ -3,9 +3,11 @@ import uuid
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.runnables import Runnable
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import NotFoundError
+from app.core.stream_progress import emit_stream_status
 from app.integrations import llm as llm_module
 from app.models.job import Job
 from app.models.profile import CandidateProfile
@@ -172,6 +174,8 @@ def enrich_with_llm(
 
     try:
         structured_llm = active_llm.with_structured_output(schema_cls)
+        if isinstance(structured_llm, Runnable):
+            structured_llm = structured_llm.with_config(tags=["internal_structured"])
         return structured_llm.invoke([
             SystemMessage(content=system_prompt),
             HumanMessage(content=user_prompt),
@@ -624,6 +628,7 @@ class ATSCVEngine:
         llm_provider: Any = None,
     ) -> CVDraftResponse:
         lang = "en" if (language or "").strip().lower() == "en" else "vi"
+        emit_stream_status("drafting_cv", "Đang dựng cấu trúc CV chuẩn ATS...")
         TaxonomyService.ensure_initialized(db)
 
         user = db.query(User).filter(User.id == user_id).first()
@@ -824,6 +829,7 @@ class ATSCVEngine:
                 prj_ctx = [f"[{i}] {prj}" for i, prj in enumerate(projects)]
                 ctx_lines.append("Projects:\n" + "\n".join(prj_ctx))
 
+            emit_stream_status("enriching_cv", "Đang tối ưu nội dung kinh nghiệm và dự án...")
             llm_res = enrich_with_llm(
                 StructuredCVDraft,
                 sys_prompt,
@@ -1030,6 +1036,7 @@ class ATSCVEngine:
         final_markdown = "\n".join(md_lines).strip()
 
         # Run deterministic ATSComplianceValidator
+        emit_stream_status("validating_ats", "Đang kiểm định tiêu chuẩn ATS...")
         ats_report = validate_ats_compliance(
             markdown_content=final_markdown,
             allowed_owned_skills=ordered_owned_skills,

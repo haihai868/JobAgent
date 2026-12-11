@@ -131,6 +131,7 @@ def test_alembic_baseline_upgrade_and_downgrade(tmp_path):
             "output_tokens",
             "total_tokens",
             "latency_ms",
+            "ttft_ms",
             "hitl_decision",
             "feedback_rating",
             "tool_calls",

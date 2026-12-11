@@ -46,47 +46,29 @@ def _seed_sample_job(db_session) -> Job:
     return job
 
 
-def test_guest_chat_is_strictly_stateless_even_with_thread_id(client, db_session):
-    """Guest (current_user=None) must always run statelessly and never read/write SqliteSaver or ConversationThread."""
+def test_guest_is_blocked_from_chatbot_endpoints(client, db_session):
+    """Unauthenticated guests must receive 401 across all Chatbot AI endpoints and write zero checkpoints."""
     _seed_sample_job(db_session)
     forged_tid = f"guest_tid_{uuid.uuid4().hex[:8]}"
 
-    # 1. Guest slash command with forged thread_id writes zero checkpoints
-    res_slash = client.post(
-        "/api/v1/agent/chat",
-        json={"query": "/match 1", "thread_id": forged_tid},
-    )
-    assert res_slash.status_code == 200
-    snap_after_slash = graph.get_state({"configurable": {"thread_id": forged_tid}})
-    assert not getattr(snap_after_slash, "values", None)
-    assert db_session.query(ConversationThread).filter_by(thread_id=forged_tid).count() == 0
-
-    # 2. Guest write attempt is blocked without staging pending_action
-    res_save = client.post(
-        "/api/v1/agent/chat",
-        json={"query": "Lưu job 1 giúp tôi", "thread_id": forged_tid},
-    )
-    assert res_save.status_code == 200
-    assert res_save.json()["pending_action"] is None
-    assert "đăng nhập" in res_save.json()["final_answer"].lower()
-
-    # 3. Guest live-LLM turn invokes stateless_graph with thread_id=None (never graph.invoke)
-    mock_state_out = {"messages": [AIMessage(content="Guest stateless reply", name="responder")]}
-    with patch("app.api.v1.agent.is_llm_configured", return_value=True), \
-         patch("app.api.v1.agent.stateless_graph.invoke", return_value=mock_state_out) as mock_stateless, \
-         patch("app.api.v1.agent.graph.invoke") as mock_stateful:
-        res_live = client.post(
+    # 1. Guest slash command, write attempt, and live-LLM queries all return 401
+    for query in ("/match 1", "Lưu job 1 giúp tôi", "Tìm việc Python ở Hà Nội"):
+        res = client.post(
             "/api/v1/agent/chat",
-            json={"query": "Tìm việc Python ở Hà Nội", "thread_id": forged_tid},
+            json={"query": query, "thread_id": forged_tid},
         )
-    assert res_live.status_code == 200
-    assert res_live.json()["final_answer"] == "Guest stateless reply"
-    assert mock_stateless.call_count == 1
-    passed_state = mock_stateless.call_args[0][0]
-    assert passed_state["user_id"] is None
-    assert passed_state["thread_id"] is None
-    assert mock_stateful.call_count == 0
-    assert not getattr(graph.get_state({"configurable": {"thread_id": forged_tid}}), "values", None)
+        assert res.status_code == 401
+
+    # 2. All other /agent endpoints also reject unauthenticated access
+    assert client.post("/api/v1/agent/feedback", json={"log_id": str(uuid.uuid4()), "rating": "UP"}).status_code == 401
+    assert client.get(f"/api/v1/agent/memory?thread_id={forged_tid}").status_code == 401
+    assert client.post("/api/v1/agent/memory/preferences", json={"workplace_type": "Remote"}).status_code == 401
+    assert client.get("/api/v1/agent/threads").status_code == 401
+
+    # 3. Zero checkpoints or ConversationThread rows leaked for forged thread_id
+    snap = graph.get_state({"configurable": {"thread_id": forged_tid}})
+    assert not getattr(snap, "values", None)
+    assert db_session.query(ConversationThread).filter_by(thread_id=forged_tid).count() == 0
 
 
 def test_cross_tenant_thread_id_idor_blocked(client, db_session):

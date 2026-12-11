@@ -1,4 +1,4 @@
-import { apiFetch, tokenStorage } from './apiClient';
+import { ApiError, apiFetch, apiRawFetch, tokenStorage } from './apiClient';
 import type {
   AdminAILogListResponse,
   AdminAIMetricsResponse,
@@ -198,12 +198,139 @@ export const analysisApi = {
   },
 };
 
+export interface StreamChatCallbacks {
+  onStatus?: (payload: { stage: string; message: string }) => void;
+  onToken?: (payload: { content: string }) => void;
+  onFinalResult?: (payload: ChatResponse) => void;
+  onError?: (payload: { code: string; message: string }) => void;
+  onDone?: (payload: { status: string; log_id?: string | null; ttft_ms?: number | null }) => void;
+}
+
 export const agentApi = {
   chat(query: string, threadId?: string | null): Promise<ChatResponse> {
     return apiFetch<ChatResponse>('/agent/chat', {
       method: 'POST',
       body: JSON.stringify({ query, thread_id: threadId || null }),
     });
+  },
+
+  async chatStream(
+    query: string,
+    threadId: string | null | undefined,
+    callbacks: StreamChatCallbacks,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    let receivedAnyEvent = false;
+    let receivedTerminal = false;
+
+    const dispatchFrame = (rawFrame: string) => {
+      const normalized = rawFrame.replace(/\r\n/g, '\n').trim();
+      if (!normalized) return;
+
+      const lines = normalized.split('\n');
+      let eventName = 'message';
+      const dataLines: string[] = [];
+
+      for (const line of lines) {
+        if (!line || line.startsWith(':')) continue;
+        if (line.startsWith('event:')) {
+          eventName = line.slice(6).trim();
+        } else if (line.startsWith('data:')) {
+          dataLines.push(line.slice(5).trimStart());
+        }
+      }
+
+      if (dataLines.length === 0) return;
+      const rawJson = dataLines.join('\n');
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawJson);
+      } catch {
+        return;
+      }
+
+      receivedAnyEvent = true;
+      if (eventName === 'status') {
+        callbacks.onStatus?.(parsed as { stage: string; message: string });
+      } else if (eventName === 'token') {
+        callbacks.onToken?.(parsed as { content: string });
+      } else if (eventName === 'final_result') {
+        callbacks.onFinalResult?.(parsed as ChatResponse);
+      } else if (eventName === 'error') {
+        callbacks.onError?.(parsed as { code: string; message: string });
+      } else if (eventName === 'done') {
+        receivedTerminal = true;
+        callbacks.onDone?.(
+          parsed as { status: string; log_id?: string | null; ttft_ms?: number | null },
+        );
+      }
+    };
+
+    try {
+      const res = await apiRawFetch('/agent/chat/stream', {
+        method: 'POST',
+        headers: { Accept: 'text/event-stream' },
+        body: JSON.stringify({ query, thread_id: threadId || null }),
+        signal,
+      });
+
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.body || !contentType.includes('text/event-stream')) {
+        if (contentType.includes('application/json')) {
+          const jsonRes = (await res.json()) as ChatResponse;
+          receivedAnyEvent = true;
+          receivedTerminal = true;
+          callbacks.onFinalResult?.(jsonRes);
+          callbacks.onDone?.({ status: 'SUCCESS', log_id: jsonRes.log_id ?? null });
+          return;
+        }
+        throw new Error('SSE stream body unavailable');
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        const frames = buffer.split(/\r?\n\r?\n/);
+        buffer = frames.pop() ?? '';
+        for (const frame of frames) {
+          dispatchFrame(frame);
+        }
+      }
+
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        for (const frame of buffer.split(/\r?\n\r?\n/)) {
+          dispatchFrame(frame);
+        }
+      }
+
+      if (!receivedTerminal && !signal?.aborted) {
+        callbacks.onDone?.({ status: 'SUCCESS' });
+      }
+    } catch (err) {
+      const isAbort =
+        (err instanceof DOMException && err.name === 'AbortError') ||
+        (err instanceof Error && err.name === 'AbortError') ||
+        Boolean(signal?.aborted);
+      if (isAbort) {
+        throw err;
+      }
+
+      if (!receivedAnyEvent && !(err instanceof ApiError && err.status >= 400 && err.status < 500)) {
+        const fallbackRes = await this.chat(query, threadId);
+        callbacks.onFinalResult?.(fallbackRes);
+        callbacks.onDone?.({ status: 'SUCCESS', log_id: fallbackRes.log_id ?? null });
+        return;
+      }
+
+      throw err;
+    }
   },
 
   resume(threadId: string, resumeValue: boolean): Promise<{ final_answer: string; log_id?: string | null }> {

@@ -1,6 +1,6 @@
 import uuid
-from typing import Literal, Optional, List
-from langchain_core.tools import tool
+from typing import Annotated, Literal, Optional, List
+from langchain_core.tools import InjectedToolArg, tool
 from pydantic import BaseModel, Field, field_validator
 
 from app.core.database import acquire_db_session, release_db_session
@@ -15,6 +15,14 @@ class JobSearchToolInput(BaseModel):
     experience_level: Optional[str] = Field(None, description="Experience level (e.g., intern, junior, middle, senior)")
     employment_type: Optional[str] = Field(None, description="Employment type (e.g., Full-time, Part-time, Internship)")
     skills: Optional[List[str]] = Field(default=None, description="List of required/preferred skills")
+    skills_match_mode: Literal["all", "any"] = Field(
+        "any",
+        description=(
+            "Skill matching mode: set 'all' (AND) when the user requires ALL listed skills together "
+            "(e.g., 'Docker and Kubernetes'); set 'any' (OR) for alternatives ('React or Vue'), "
+            "mixed expressions ('Docker and Kubernetes or GCP'), or profile-based searches."
+        ),
+    )
     remote: Optional[bool] = Field(None, description="True to filter for remote positions only")
     min_salary: Optional[int] = Field(None, ge=0, description="Minimum monthly salary filter (e.g., 25000000 for 25M VND, or 2000 with salary_currency='USD')")
     max_salary: Optional[int] = Field(None, ge=0, description="Maximum monthly salary filter in salary_currency")
@@ -25,7 +33,38 @@ class JobSearchToolInput(BaseModel):
     )
     page: int = Field(1, description="Page number for pagination (starts at 1)")
     page_size: int = Field(5, description="Number of results per page for Agent (default 5, capped at max 5)")
-    user_id: Optional[str] = Field(None, description="Current user ID for profile lookup or saved jobs status")
+    user_id: Annotated[Optional[str], InjectedToolArg] = None
+
+    @field_validator("page_size", mode="before")
+    @classmethod
+    def clamp_page_size(cls, v):
+        if v is not None:
+            try:
+                val = int(v)
+                return max(1, min(val, 5))
+            except (ValueError, TypeError):
+                return 5
+        return 5
+
+
+class WebJobSearchToolInput(BaseModel):
+    target_role: Optional[str] = Field(None, description="Job title, role, or keyword to search for")
+    location: Optional[str] = Field(None, description="City, country, or location filter")
+    experience_level: Optional[str] = Field(None, description="Experience level (e.g., intern, junior, middle, senior)")
+    employment_type: Optional[str] = Field(None, description="Employment type (e.g., Full-time, Part-time, Internship)")
+    skills: Optional[List[str]] = Field(default=None, description="List of required/preferred skills")
+    skills_match_mode: Literal["all", "any"] = Field(
+        "any",
+        description="Skill matching mode: 'all' (AND) when all skills are required, 'any' (OR) otherwise.",
+    )
+    remote: Optional[bool] = Field(None, description="True to filter for remote positions only")
+    min_salary: Optional[int] = Field(None, ge=0, description="Minimum monthly salary filter in salary_currency")
+    max_salary: Optional[int] = Field(None, ge=0, description="Maximum monthly salary filter in salary_currency")
+    salary_currency: Optional[Literal["VND", "USD"]] = Field(None, description="Currency unit for salary filter: 'VND' or 'USD'")
+    use_candidate_profile: bool = Field(False, description="Set True to autofill criteria from candidate profile")
+    page: int = Field(1, description="Page number for pagination (starts at 1)")
+    page_size: int = Field(5, description="Number of results per page for Agent (default 5, capped at max 5)")
+    user_id: Annotated[Optional[str], InjectedToolArg] = None
 
     @field_validator("page_size", mode="before")
     @classmethod
@@ -45,6 +84,7 @@ def _execute_job_search_tool(
     experience_level: Optional[str] = None,
     employment_type: Optional[str] = None,
     skills: Optional[List[str]] = None,
+    skills_match_mode: Literal["all", "any"] = "any",
     remote: Optional[bool] = None,
     min_salary: Optional[int] = None,
     max_salary: Optional[int] = None,
@@ -83,6 +123,7 @@ def _execute_job_search_tool(
             experience_level=experience_level,
             employment_type=employment_type,
             skills=skills or [],
+            skills_match_mode=skills_match_mode,
             remote=remote,
             min_salary=min_salary,
             max_salary=max_salary,
@@ -114,6 +155,7 @@ def search_jobs_in_db(
     experience_level: Optional[str] = None,
     employment_type: Optional[str] = None,
     skills: Optional[List[str]] = None,
+    skills_match_mode: Literal["all", "any"] = "any",
     remote: Optional[bool] = None,
     min_salary: Optional[int] = None,
     max_salary: Optional[int] = None,
@@ -134,6 +176,7 @@ def search_jobs_in_db(
         experience_level=experience_level,
         employment_type=employment_type,
         skills=skills,
+        skills_match_mode=skills_match_mode,
         remote=remote,
         min_salary=min_salary,
         max_salary=max_salary,
@@ -147,7 +190,7 @@ def search_jobs_in_db(
 
 
 @tool(
-    args_schema=JobSearchToolInput,
+    args_schema=WebJobSearchToolInput,
     description="Search live job postings directly on the web via Tavily, extract structured JD requirements, and persist them with UUIDs."
 )
 def search_jobs_on_web(
@@ -156,6 +199,7 @@ def search_jobs_on_web(
     experience_level: Optional[str] = None,
     employment_type: Optional[str] = None,
     skills: Optional[List[str]] = None,
+    skills_match_mode: Literal["all", "any"] = "any",
     remote: Optional[bool] = None,
     min_salary: Optional[int] = None,
     max_salary: Optional[int] = None,
@@ -176,6 +220,7 @@ def search_jobs_on_web(
         experience_level=experience_level,
         employment_type=employment_type,
         skills=skills,
+        skills_match_mode=skills_match_mode,
         remote=remote,
         min_salary=min_salary,
         max_salary=max_salary,

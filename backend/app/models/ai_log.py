@@ -16,6 +16,7 @@ class AIExecutionStatus(str, Enum):
     SUCCESS = "SUCCESS"
     INTERRUPTED = "INTERRUPTED"
     ERROR = "ERROR"
+    CANCELLED = "CANCELLED"
 
 
 class AIErrorType(str, Enum):
@@ -54,6 +55,7 @@ class AIAgentLog(Base):
     output_tokens = Column(Integer, nullable=True)
     total_tokens = Column(Integer, nullable=True)
     latency_ms = Column(Integer, nullable=False, default=0)
+    ttft_ms = Column(Integer, nullable=True)
 
     status = Column(String(32), nullable=False, default=AIExecutionStatus.SUCCESS.value, index=True)
     error_type = Column(String(64), nullable=True, index=True)

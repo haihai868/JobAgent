@@ -36,7 +36,7 @@ import logging
 import uuid
 from typing import Any, Optional
 
-from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import Command, interrupt
 from langgraph.errors import GraphInterrupt
@@ -89,29 +89,12 @@ USER_SCOPED_TOOL_NAMES: set[str] = {
 
 WRITE_DB_AGENT_SYSTEM_PROMPT = SystemMessage(
     content="""\
-You are a helpful Job Agent assistant responsible for managing database records (user's profile and saved jobs).
+You manage the user's Candidate Profile and Saved Jobs in JobAgent. Respond concisely in the user's language.
 
-You have access to the following tools:
-
-READ tools (no confirmation required):
-  - get_user_profile_by_id  : Retrieve the user's current profile from database.
-  - get_job_by_id           : Retrieve details of a specific job from database.
-  - get_saved_jobs          : List all jobs saved by the user in database.
-
-WRITE tools (require user confirmation before execution):
-  - update_user_profile_by_id : Update the user's candidate profile fields in database.
-  - save_job                  : Save a job to the user's saved list in database.
-  - unsave_job                : Remove a job from the user's saved list in database.
-
-INSTRUCTIONS:
-1. Understand the user's intent from the conversation and always respond in the user's language.
-2. If a write operation is needed, call the appropriate write tool. The system
-   will automatically pause and ask the user to confirm before anything is
-   changed in the database.
-3. Provide clear, concise summaries of what you did or found.
-4. Always use the exact `user_id` UUID from context, never make one up.
-5. NEVER fabricate slug `job_id`s from job titles or company names. Only pass exact UUIDs from `Recent search result job IDs` (1-indexed: "job 1" = index 0, "job 2" = index 1) or `[job_id: ...]` in Long-Term Memory.
-6. If the user asks to save/unsave a job without specifying which one and no search result IDs exist in context, call `get_saved_jobs` (for unsave) or ask the user to clarify which job they mean rather than guessing a `job_id`.
+- Read operations (`get_user_profile_by_id`, `get_saved_jobs`, `get_job_by_id`): execute directly.
+- Write operations (`update_user_profile_by_id`, `save_job`, `unsave_job`): the system pauses for human confirmation before modifying the DB.
+- Incremental skill/role edits: prefer `add_skills`/`remove_skills`/`add_target_roles`/`remove_target_roles` (keeps existing skills and proficiency metadata intact); set `merge_mode="replace"` ONLY if the user explicitly asks to overwrite the entire list.
+- Job references: map 1-indexed positions ("job 1") to `Recent search result job IDs`, or call `get_saved_jobs` once when removing a saved job named by company/title if its UUID is missing from context. Never fabricate IDs; ask to clarify if the target job cannot be resolved.
 """
 )
 
@@ -145,9 +128,22 @@ def _format_hitl_execution_reply(tool_name: str, args: dict, result: Any) -> str
         return "Đã bỏ lưu công việc khỏi danh sách việc làm đã lưu của bạn."
 
     if tool_name == "update_user_profile_by_id":
-        changed = [k for k, v in args.items() if k != "user_id" and v is not None]
+        labels = {
+            "summary": "tóm tắt hồ sơ",
+            "target_roles": "vị trí mục tiêu",
+            "add_target_roles": "thêm vị trí mục tiêu",
+            "remove_target_roles": "xóa vị trí mục tiêu",
+            "skills": "kỹ năng",
+            "add_skills": "thêm kỹ năng",
+            "remove_skills": "xóa kỹ năng",
+        }
+        changed = [
+            labels.get(k, k)
+            for k, v in args.items()
+            if k != "user_id" and v is not None and not (k == "merge_mode" and v == "merge")
+        ]
         if changed:
-            return f"Đã cập nhật hồ sơ ứng viên thành công (các trường đã cập nhật: {', '.join(changed)})."
+            return f"Đã cập nhật hồ sơ ứng viên thành công (các mục đã cập nhật: {', '.join(changed)})."
         return "Đã cập nhật hồ sơ ứng viên của bạn thành công."
 
     return "Đã thực hiện thao tác dữ liệu thành công."
@@ -241,6 +237,31 @@ def _execute_pending_decision(
     )
 
 
+def _stage_write_action(
+    tool_name: str,
+    tool_args: dict,
+    prefix_messages: list[AIMessage],
+    state: AgentState,
+) -> Command:
+    """Build PendingAction and pause at `write_confirm` for HITL approval."""
+    human_description = _build_description(tool_name, tool_args)
+    pending_action: PendingAction = {
+        "tool_name": tool_name,
+        "description": human_description,
+        "args": tool_args,
+    }
+    return Command(
+        goto="write_confirm",
+        update={
+            "pending_action": pending_action,
+            "hitl_confirmed": None,
+            "messages": prefix_messages,
+            "hops": state.get("hops", 0) + 1,
+            "next": "write_confirm",
+        },
+    )
+
+
 def write_plan_node(state: AgentState, config: RunnableConfig) -> Command:  # noqa: C901
     """
     Node 1 of 2 (write_db_agent): invokes `write_llm`, runs read-only tools immediately,
@@ -259,7 +280,7 @@ def write_plan_node(state: AgentState, config: RunnableConfig) -> Command:  # no
         )
 
     try:
-        context_parts = [WRITE_DB_AGENT_SYSTEM_PROMPT.content, f"Current user_id: {user_id}"]
+        context_parts = [WRITE_DB_AGENT_SYSTEM_PROMPT.content]
         search_ctx = state.get("search_ctx")
         if search_ctx and search_ctx.get("result_job_ids"):
             job_ids = search_ctx["result_job_ids"]
@@ -305,6 +326,8 @@ def write_plan_node(state: AgentState, config: RunnableConfig) -> Command:  # no
             )
 
         tool_messages: list[AIMessage] = []
+        read_tool_msgs: list[ToolMessage] = []
+        has_formatted_read_summary = False
 
         for tc in llm_response.tool_calls:
             tool_name: str = tc["name"]
@@ -337,8 +360,10 @@ def write_plan_node(state: AgentState, config: RunnableConfig) -> Command:  # no
                 result = tool_fn.invoke(tool_args)
                 if tool_name == "get_user_profile_by_id" and isinstance(result, dict) and "error" not in result:
                     content_str = _format_profile_summary(result)
+                    has_formatted_read_summary = True
                 elif tool_name == "get_job_by_id" and isinstance(result, dict) and "error" not in result:
                     content_str = _format_job_detail_summary(result)
+                    has_formatted_read_summary = True
                 else:
                     content_str = (
                         f"[Read tool `{tool_name}` result]\n"
@@ -350,22 +375,51 @@ def write_plan_node(state: AgentState, config: RunnableConfig) -> Command:  # no
                         name="write_db_agent",
                     )
                 )
+                read_tool_msgs.append(
+                    ToolMessage(
+                        content=json.dumps(result, ensure_ascii=False, default=str),
+                        tool_call_id=tc.get("id") or f"read_{len(read_tool_msgs)}",
+                        name=tool_name,
+                    )
+                )
             else:
-                # Stage PendingAction and route to dedicated `write_confirm` node for interrupt()
-                human_description = _build_description(tool_name, tool_args)
-                pending_action: PendingAction = {
-                    "tool_name": tool_name,
-                    "description": human_description,
-                    "args": tool_args,
-                }
+                return _stage_write_action(tool_name, tool_args, tool_messages, state)
+
+        # Bounded step 2 (Read -> Plan Write or Natural Summary -> HITL) without keyword heuristics
+        if read_tool_msgs:
+            followup = write_llm.invoke(list(call_messages) + [llm_response] + read_tool_msgs)
+            state_uid = str(user_id or "").strip()
+            for ftc in getattr(followup, "tool_calls", None) or []:
+                f_name = ftc["name"]
+                if f_name not in WRITE_TOOL_NAMES:
+                    continue
+                f_args = dict(ftc.get("args") or {})
+                if f_name in USER_SCOPED_TOOL_NAMES:
+                    if not state_uid:
+                        return Command(
+                            goto="responder",
+                            update={
+                                "messages": [
+                                    AIMessage(
+                                        content="Vui lòng đăng nhập để xem hoặc cập nhật dữ liệu cá nhân (hồ sơ, việc làm đã lưu).",
+                                        name="write_db_agent",
+                                    )
+                                ],
+                                "hops": state.get("hops", 0) + 1,
+                                "next": "FINISH",
+                            },
+                        )
+                    f_args["user_id"] = state_uid
+                return _stage_write_action(f_name, f_args, [], state)
+
+            if not has_formatted_read_summary and getattr(followup, "content", None):
+                goto = "supervisor" if state.get("is_multi_intent") else "responder"
                 return Command(
-                    goto="write_confirm",
+                    goto=goto,
                     update={
-                        "pending_action": pending_action,
-                        "hitl_confirmed": None,
-                        "messages": tool_messages,
+                        "messages": [AIMessage(content=str(followup.content), name="write_db_agent")],
                         "hops": state.get("hops", 0) + 1,
-                        "next": "write_confirm",
+                        "next": "FINISH" if goto == "responder" else "supervisor",
                     },
                 )
 
@@ -446,11 +500,25 @@ write_confirm = write_confirm_node
 def _build_description(tool_name: str, args: dict) -> str:
     """Build a human-readable description of the pending write operation."""
     if tool_name == "update_user_profile_by_id":
-        changes = {k: v for k, v in args.items() if k != "user_id" and v is not None}
+        field_labels = {
+            "summary": "Tóm tắt hồ sơ",
+            "target_roles": "Vị trí mục tiêu",
+            "add_target_roles": "Thêm vị trí mục tiêu",
+            "remove_target_roles": "Xóa vị trí mục tiêu",
+            "skills": "Kỹ năng",
+            "add_skills": "Thêm kỹ năng",
+            "remove_skills": "Xóa kỹ năng",
+            "merge_mode": "Chế độ ghi",
+        }
+        changes = {
+            field_labels.get(k, k): v
+            for k, v in args.items()
+            if k != "user_id" and v is not None and not (k == "merge_mode" and v == "merge")
+        }
         if changes:
             lines = "\n".join(f"  - {k}: {v}" for k, v in changes.items())
-            return f"Update Profile - the following fields will be changed:\n{lines}"
-        return "Update Profile (no fields specified)"
+            return f"Cập nhật hồ sơ — các thay đổi dự kiến:\n{lines}"
+        return "Cập nhật hồ sơ (chưa chỉ định trường thay đổi)"
 
     if tool_name == "save_job":
         job_id = args.get("job_id", "?")

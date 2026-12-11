@@ -350,3 +350,72 @@ def test_spotcheck_selection_prioritizes_failures_and_renders_reports():
     md_spot = render_spotcheck_markdown(spot, "offline_check")
     assert "IMP-33C" in md_report and "40 / 42 PASSED" in md_report
     assert "[HUMAN_VERDICT: AGREE / DISAGREE" in md_spot
+
+
+def test_ragas_response_expansion_saved_context_and_skip_ragas():
+    from tests.evals.run_chatbot_eval import _build_ragas_response
+
+    fake_resp = SimpleNamespace(
+        final_answer="Kết quả đánh giá độ phù hợp cho vị trí Application Software Engineer:",
+        fit_analysis={
+            "score": 69,
+            "fit_level": "PHÙ HỢP",
+            "matched_skills": ["Python"],
+            "missing_skills": ["Linux", "C++"],
+            "advice": "Bổ sung dự án Linux trước phỏng vấn.",
+        },
+        search_context_jobs=[
+            {
+                "id": "10000000-0000-4000-8000-000000000033",
+                "title": "Application Software Engineer",
+                "company": "HF Tech Employer #33",
+                "location": "Renton, WA",
+                "employment_type": "Full-time",
+            }
+        ],
+    )
+    contexts = build_retrieved_contexts(
+        None,
+        fake_resp,
+        saved_jobs_contexts=["[Job ID: 10000000-0000-4000-8000-000000000014] Software Engineer @ FIS | Location: United States | Employment Type: Full-time"],
+    )
+    assert any("Employment Type: Full-time" in c for c in contexts)
+    assert any("FIS" in c for c in contexts)
+
+    expanded = _build_ragas_response(fake_resp)
+    assert "69/100" in expanded and "Linux, C++" in expanded
+
+    rag_4, rel_only = select_ragas_samples(
+        [
+            {
+                "id": "CB-SKIP",
+                "group": "B_smart_job_resolver",
+                "is_adversarial_or_offtopic": False,
+                "turns": [
+                    {
+                        "turn_index": 0,
+                        "user_query": "/search Python",
+                        "skip_ragas": True,
+                        "expect_interrupt": False,
+                        "final_answer": "1. Job A",
+                        "retrieved_contexts": ["Job A"],
+                    },
+                    {
+                        "turn_index": 1,
+                        "user_query": "/match 1",
+                        "skip_ragas": False,
+                        "expect_interrupt": False,
+                        "final_answer": "Header:",
+                        "ragas_response": expanded,
+                        "ragas_reference": "Đánh giá độ phù hợp với Application Software Engineer.",
+                        "retrieved_contexts": contexts,
+                    },
+                ],
+            }
+        ]
+    )
+    assert len(rag_4) == 1
+    assert rag_4[0]["user_input"] == "/match 1"
+    assert rag_4[0]["reference"] == "Đánh giá độ phù hợp với Application Software Engineer."
+    assert "69/100" in rag_4[0]["response"]
+    assert rel_only == []

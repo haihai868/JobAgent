@@ -1,7 +1,7 @@
 import logging
 import uuid
 from typing import Annotated, List, Dict, Any, Optional
-from langchain_core.tools import tool
+from langchain_core.tools import InjectedToolArg, tool
 from pydantic import Field
 
 from app.core.database import acquire_db_session, release_db_session
@@ -11,7 +11,6 @@ from app.services.analysis_service import AnalysisService
 logger = logging.getLogger(__name__)
 
 
-UUID_USER_DESC = "Valid UUID string of the candidate user (from Current user ID in context). Never fabricate."
 UUID_JOB_DESC = (
     "Valid UUID string of the target job posting (from search_ctx, resolved jobs, or [job_id: ...] in context). "
     "NEVER invent slugs, job titles, or company names."
@@ -27,7 +26,7 @@ def _parse_uuid_or_error(raw_value: str, label: str) -> uuid.UUID:
 
 @tool(description="Analyze the fit and match score between a candidate profile and a specific job posting by valid job UUID.")
 def analyze_candidate_job_match(
-    user_id: Annotated[str, Field(description=UUID_USER_DESC)],
+    user_id: Annotated[str, InjectedToolArg],
     job_id: Annotated[str, Field(description=UUID_JOB_DESC)],
 ) -> dict:
     """
@@ -52,7 +51,7 @@ def analyze_candidate_job_match(
 
 @tool(description="Perform a detailed skill gap analysis identifying critical, important, and nice-to-have gaps with an action plan.")
 def analyze_job_skill_gap(
-    user_id: Annotated[str, Field(description=UUID_USER_DESC)],
+    user_id: Annotated[str, InjectedToolArg],
     job_id: Annotated[str, Field(description=UUID_JOB_DESC)],
 ) -> dict:
     """
@@ -77,7 +76,7 @@ def analyze_job_skill_gap(
 
 @tool(description="Compare 2 to 5 job postings side-by-side against the candidate profile to determine the best choice.")
 def compare_jobs_for_candidate(
-    user_id: Annotated[str, Field(description=UUID_USER_DESC)],
+    user_id: Annotated[str, InjectedToolArg],
     job_ids: Annotated[List[str], Field(description="List of 2 to 5 valid job UUID strings from context. Never invent slugs or names.")],
 ) -> dict:
     """
@@ -102,7 +101,7 @@ def compare_jobs_for_candidate(
 
 @tool(description="Generate an ATS-compliant Markdown CV draft from candidate profile and/or natural language descriptions, optionally tailored for a specific job.")
 def generate_cv_draft_tool(
-    user_id: Annotated[str, Field(description=UUID_USER_DESC)],
+    user_id: Annotated[str, InjectedToolArg],
     target_job_id: Annotated[Optional[str], Field(description="Optional valid job UUID string to tailor the CV. Leave None unless targeting a specific job UUID.")] = None,
     natural_language_input: Annotated[Optional[str], Field(description="Optional free-text career background or customization notes.")] = None,
     language: str = "vi"

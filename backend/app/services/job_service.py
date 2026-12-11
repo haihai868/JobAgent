@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import or_, and_
 from app.core.exceptions import NotFoundError
 from app.core.config import settings
+from app.core.stream_progress import emit_stream_status
 from app.models.job import Job, JobStatus, compute_job_canonical_hash
 from app.models.saved_job import SavedJob
 from app.models.profile import CandidateProfile
@@ -28,18 +29,130 @@ from app.schemas.saved_job import SavedJobResponse, SavedJobListResponse, SaveJo
 
 class JobService:
     @staticmethod
-    def _build_canonical_skills_clause(db: Session, canonical_skills: List[str]):
-        """Build a Single-SQL JSON/JSONB predicate matching canonical skill names."""
+    def _build_canonical_skills_clause(
+        db: Session,
+        canonical_skills: List[str],
+        match_all: bool = False,
+    ):
+        """Build a Single-SQL JSON/JSONB predicate matching canonical skill names (`any` OR vs `all` AND)."""
         dialect_name = db.bind.dialect.name if db.bind else "sqlite"
         if dialect_name == "postgresql":
             from sqlalchemy.dialects.postgresql import array
-            return Job.canonical_skills.op("?|")(array(canonical_skills))
-        return or_(
-            *[
-                func.cast(Job.canonical_skills, String).ilike(f'%"{c_skill}"%')
-                for c_skill in canonical_skills
-            ]
-        )
+            op_name = "?&" if match_all else "?|"
+            return Job.canonical_skills.op(op_name)(array(canonical_skills))
+        predicates = [
+            func.cast(Job.canonical_skills, String).ilike(f'%"{c_skill}"%')
+            for c_skill in canonical_skills
+        ]
+        return and_(*predicates) if match_all else or_(*predicates)
+
+    @staticmethod
+    def _score_job_relevance(
+        job: Job,
+        *,
+        explicit_skills: List[str],
+        inferred_skills: List[str],
+        resolved_role_id: Optional[str],
+        target_role: Optional[str],
+        effective_remote: Optional[bool],
+    ) -> int:
+        """Compute deterministic relevance score so multi-skill and role matches rank ahead of single-skill hits."""
+        job_canon = {str(s).strip().lower() for s in (job.canonical_skills or []) if s}
+        explicit_set = {s.strip().lower() for s in explicit_skills if s}
+        inferred_only = {s.strip().lower() for s in inferred_skills if s} - explicit_set
+
+        score = 0
+        score += 10 * sum(1 for s in explicit_set if s in job_canon)
+        score += 4 * sum(1 for s in inferred_only if s in job_canon)
+        if resolved_role_id and job.role_id == resolved_role_id:
+            score += 15
+        if target_role and target_role.strip().lower() in (job.title or "").lower():
+            score += 8
+        if effective_remote is True and job.is_remote:
+            score += 5
+        return score
+
+    @staticmethod
+    def _build_experience_level_clause(level_raw: str):
+        """Normalize experience level queries to match JSON level strings, title keywords, and min_years."""
+        lvl = level_raw.strip().lower()
+        tier_map: Dict[str, tuple[tuple[str, ...], tuple[int, ...]]] = {
+            "intern": (("intern", "thực tập"), (0,)),
+            "internship": (("intern", "thực tập"), (0,)),
+            "thực tập": (("intern", "thực tập"), (0,)),
+            "fresher": (("fresher", "entry", "junior"), (0, 1)),
+            "entry": (("fresher", "entry", "junior"), (0, 1)),
+            "junior": (("junior", "entry", "fresher"), (1, 2)),
+            "jr": (("junior", "entry", "fresher"), (1, 2)),
+            "mid": (("mid", "middle", "intermediate"), (2, 3, 4)),
+            "middle": (("mid", "middle", "intermediate"), (2, 3, 4)),
+            "intermediate": (("mid", "middle", "intermediate"), (2, 3, 4)),
+            "senior": (("senior", "lead", "staff", "principal"), (4, 5, 6, 7, 8)),
+            "sr": (("senior", "lead", "staff", "principal"), (4, 5, 6, 7, 8)),
+            "lead": (("lead", "principal", "staff", "architect", "senior"), (5, 6, 7, 8)),
+            "principal": (("lead", "principal", "staff", "architect", "senior"), (5, 6, 7, 8)),
+            "staff": (("lead", "principal", "staff", "architect", "senior"), (5, 6, 7, 8)),
+        }
+        keywords, years = tier_map.get(lvl, ((lvl,), ()))
+        exp_text = func.cast(Job.experience_requirements, String)
+        clauses = []
+        for kw in keywords:
+            clauses.append(exp_text.ilike(f"%{kw}%"))
+            if len(kw) >= 3:
+                clauses.append(Job.title.ilike(f"%{kw}%"))
+        for y in years:
+            clauses.append(exp_text.ilike(f'%"min_years": {y}%'))
+            clauses.append(exp_text.ilike(f'%"min_years":{y}%'))
+        return or_(*clauses)
+
+    @classmethod
+    def _apply_common_job_filters(
+        cls,
+        query: Any,
+        request: JobSearchRequest,
+        effective_location: Optional[str],
+        effective_remote: Optional[bool],
+    ) -> Any:
+        """Apply location, experience_level, employment_type, remote, and salary filters to a Job query."""
+        if effective_location:
+            loc_term = f"%{effective_location}%"
+            query = query.filter(Job.location.ilike(loc_term))
+
+        if request.experience_level and request.experience_level.strip():
+            query = query.filter(cls._build_experience_level_clause(request.experience_level))
+
+        if request.employment_type:
+            query = query.filter(Job.employment_type.ilike(f"%{request.employment_type.strip()}%"))
+
+        if effective_remote is not None:
+            query = query.filter(Job.is_remote == effective_remote)
+
+        if request.min_salary is not None or request.max_salary is not None:
+            effective_currency = (request.salary_currency or "VND").strip().upper()
+            query = query.filter(
+                func.upper(Job.salary_currency) == effective_currency,
+                or_(Job.salary_min.is_not(None), Job.salary_max.is_not(None)),
+            )
+            if request.min_salary is not None:
+                query = query.filter(
+                    or_(
+                        Job.salary_max >= request.min_salary,
+                        and_(Job.salary_max.is_(None), Job.salary_min >= request.min_salary),
+                    )
+                )
+            if request.max_salary is not None:
+                query = query.filter(
+                    or_(
+                        Job.salary_min <= request.max_salary,
+                        and_(Job.salary_min.is_(None), Job.salary_max <= request.max_salary),
+                    )
+                )
+        elif request.salary_currency is not None:
+            query = query.filter(
+                func.upper(Job.salary_currency) == request.salary_currency.strip().upper(),
+                or_(Job.salary_min.is_not(None), Job.salary_max.is_not(None)),
+            )
+        return query
 
     @classmethod
     def _backfill_jobs_taxonomy_if_needed(cls, db: Session) -> None:
@@ -268,7 +381,11 @@ class JobService:
         if compact:
             compact_items = []
             for job in jobs:
-                snippet = (job.description[:150] + "...") if job.description and len(job.description) > 150 else job.description
+                if job.description and len(job.description) > 150:
+                    cut = job.description[:150].rsplit(" ", 1)[0].rstrip(" ,;:-")
+                    snippet = (cut or job.description[:150]) + "..."
+                else:
+                    snippet = job.description
                 compact_items.append(
                     CompactJobItem(
                         id=job.id,
@@ -343,6 +460,7 @@ class JobService:
         if not active_provider.is_configured():
             return []
 
+        emit_stream_status("searching_web", "Đang tìm kiếm việc làm trên web...")
         raw_hits = active_provider.search_raw_jobs(request, profile=profile, max_results=max_fetch)
         if not raw_hits:
             return []
@@ -420,7 +538,8 @@ class JobService:
             raw_skills=skills_filter,
         )
 
-        query = db.query(Job).filter(Job.status == JobStatus.ACTIVE.value)
+        base_query = db.query(Job).filter(Job.status == JobStatus.ACTIVE.value)
+        query = base_query
 
         role_clause = None
         if target_role and target_role.strip():
@@ -438,8 +557,13 @@ class JobService:
             role_clause = or_(*role_conditions)
 
         explicit_skills_clause = None
+        use_match_all = (request.skills_match_mode == "all") and bool(request.skills)
         if parsed.explicit_canonical_skills:
-            explicit_skills_clause = cls._build_canonical_skills_clause(db, parsed.explicit_canonical_skills)
+            explicit_skills_clause = cls._build_canonical_skills_clause(
+                db,
+                parsed.explicit_canonical_skills,
+                match_all=use_match_all,
+            )
 
         if role_clause is not None and explicit_skills_clause is not None:
             if request.skills:
@@ -467,50 +591,49 @@ class JobService:
                 effective_remote = True
             effective_location = None
 
-        if effective_location:
-            loc_term = f"%{effective_location}%"
-            query = query.filter(Job.location.ilike(loc_term))
-
-        if request.experience_level:
-            query = query.filter(
-                func.cast(Job.experience_requirements, String).ilike(f"%{request.experience_level.strip()}%")
-            )
-
-        if request.employment_type:
-            query = query.filter(Job.employment_type.ilike(f"%{request.employment_type.strip()}%"))
-
-        if effective_remote is not None:
-            query = query.filter(Job.is_remote == effective_remote)
-
-        if request.min_salary is not None or request.max_salary is not None:
-            effective_currency = (request.salary_currency or "VND").strip().upper()
-            query = query.filter(
-                func.upper(Job.salary_currency) == effective_currency,
-                or_(Job.salary_min.is_not(None), Job.salary_max.is_not(None)),
-            )
-            if request.min_salary is not None:
-                query = query.filter(
-                    or_(
-                        Job.salary_max >= request.min_salary,
-                        and_(Job.salary_max.is_(None), Job.salary_min >= request.min_salary),
-                    )
-                )
-            if request.max_salary is not None:
-                query = query.filter(
-                    or_(
-                        Job.salary_min <= request.max_salary,
-                        and_(Job.salary_min.is_(None), Job.salary_max <= request.max_salary),
-                    )
-                )
-        elif request.salary_currency is not None:
-            query = query.filter(
-                func.upper(Job.salary_currency) == request.salary_currency.strip().upper(),
-                or_(Job.salary_min.is_not(None), Job.salary_max.is_not(None)),
-            )
-
+        query = cls._apply_common_job_filters(query, request, effective_location, effective_remote)
         total_items = query.count()
+
+        # AUD-09: Relax overly narrow target_role when role AND explicit skills yields 0 local DB items
+        if total_items == 0 and role_clause is not None and explicit_skills_clause is not None and bool(request.skills):
+            relaxed_query = cls._apply_common_job_filters(
+                base_query.filter(explicit_skills_clause),
+                request,
+                effective_location,
+                effective_remote,
+            )
+            relaxed_total = relaxed_query.count()
+            if relaxed_total > 0:
+                query = relaxed_query
+                total_items = relaxed_total
+
         offset = (request.page - 1) * effective_page_size
-        jobs = query.order_by(Job.created_at.desc()).offset(offset).limit(effective_page_size).all()
+        has_relevance_signals = bool(
+            parsed.explicit_canonical_skills
+            or parsed.inferred_canonical_skills
+            or parsed.resolved_role_id
+            or (target_role and target_role.strip())
+            or (effective_remote is True)
+        )
+        if has_relevance_signals and 0 < total_items <= 200:
+            candidates = query.all()
+            candidates.sort(
+                key=lambda j: (
+                    -cls._score_job_relevance(
+                        j,
+                        explicit_skills=parsed.explicit_canonical_skills,
+                        inferred_skills=parsed.inferred_canonical_skills,
+                        resolved_role_id=parsed.resolved_role_id,
+                        target_role=target_role,
+                        effective_remote=effective_remote,
+                    ),
+                    -(j.created_at.timestamp() if j.created_at else 0.0),
+                    str(j.id),
+                )
+            )
+            jobs = candidates[offset : offset + effective_page_size]
+        else:
+            jobs = query.order_by(Job.created_at.desc()).offset(offset).limit(effective_page_size).all()
 
         # 4. Hybrid auto-expansion: when DB yields < 3 results on page 1, expand to Tavily Web Search
         if request.search_mode == "hybrid" and request.page == 1 and total_items < 3:

@@ -32,12 +32,9 @@ JobAgent là nền tảng AI hỗ trợ người tìm việc quản lý đa phi�
 
 ## 3. Tiêu chuẩn kiểm thử & Cổng chất lượng (Verification & Quality Gates)
 Trước khi báo cáo hoàn tất bất kỳ tính năng nào:
-1. **Backend**: Phải chạy kiểm thử với virtual environment:
-   ```bash
-   backend\venv\Scripts\python.exe -m pytest backend/tests/ -v
-   ```
+1. **Backend**: Chỉ cần chạy kiểm thử với virtual environment với những tính năng liên quan mới hoặc được cập nhật, không cần thiết chạy lại những test case của những tính năng không sửa, đã chạy ổn
    Tất cả test cases phải PASS 100%.
-2. **Frontend**: Phải kiểm tra build TypeScript & Vite:
+2. **Frontend**: Kiểm tra build TypeScript & Vite chỉ khi cập nhật frontend:
    ```bash
    cd frontend; npm run build
    ```

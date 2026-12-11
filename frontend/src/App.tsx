@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Bookmark,
@@ -138,6 +138,8 @@ export function App() {
   const [threadId, setThreadId] = useState<string>(() => getOrCreateThreadId());
   const [messages, setMessages] = useState<ChatMessageItem[]>([WELCOME_MSG]);
   const [isSendingChat, setIsSendingChat] = useState(false);
+  const chatAbortRef = useRef<AbortController | null>(null);
+  const streamingMsgIdRef = useRef<string | null>(null);
   const [activeJob, setActiveJob] = useState<{ job: JobItemResponse; index: number } | null>(null);
   const [chatContextJobs, setChatContextJobs] = useState<JobPickerOption[]>([]);
   const [chatContextSource, setChatContextSource] = useState<'user' | 'cv' | 'saved' | 'random' | null>(null);
@@ -514,36 +516,191 @@ export function App() {
     }
   };
 
+  const handleStopChat = useCallback(() => {
+    chatAbortRef.current?.abort();
+    chatAbortRef.current = null;
+    const targetId = streamingMsgIdRef.current;
+    streamingMsgIdRef.current = null;
+
+    if (targetId) {
+      setMessages((prev) =>
+        prev.flatMap((m) => {
+          if (m.id !== targetId) return [m];
+          if (m.content.trim().length > 0) {
+            return [
+              {
+                ...m,
+                isStreaming: false,
+                streamStatus: null,
+                stoppedByUser: true,
+              },
+            ];
+          }
+          // Hidden if stopped before any text token arrived
+          return [];
+        }),
+      );
+    }
+    setIsSendingChat(false);
+  }, []);
+
   const handleSendChat = async (query: string) => {
-    setMessages((prev) => [...prev, { id: `u-${Date.now()}`, role: 'user', content: query }]);
+    if (!user) {
+      setAuthOpen(true);
+      return;
+    }
+
+    if (chatAbortRef.current) {
+      chatAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    chatAbortRef.current = controller;
+
+    const nowTs = Date.now();
+    const userMsgId = `u-${nowTs}`;
+    const assistantMsgId = `ai-${nowTs}-${Math.random().toString(36).slice(2, 6)}`;
+    streamingMsgIdRef.current = assistantMsgId;
+
+    setMessages((prev) => [
+      ...prev,
+      { id: userMsgId, role: 'user', content: query },
+      {
+        id: assistantMsgId,
+        role: 'assistant',
+        content: '',
+        isStreaming: true,
+        streamStatus: 'Đang xử lý yêu cầu...',
+      },
+    ]);
     setIsSendingChat(true);
+
+    let finalized = false;
+
     try {
-      const res = await agentApi.chat(query, threadId);
-      setMessages((prev) => [
-        ...prev,
+      await agentApi.chatStream(
+        query,
+        threadId,
         {
-          id: `ai-${Date.now()}`,
-          role: 'assistant',
-          content: res.final_answer,
-          response: res,
+          onStatus: (payload) => {
+            if (controller.signal.aborted) return;
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantMsgId && !m.content
+                  ? { ...m, streamStatus: payload.message }
+                  : m,
+              ),
+            );
+          },
+          onToken: (payload) => {
+            if (controller.signal.aborted || !payload.content) return;
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantMsgId
+                  ? {
+                      ...m,
+                      content: m.content + payload.content,
+                      streamStatus: null,
+                    }
+                  : m,
+              ),
+            );
+          },
+          onFinalResult: (res) => {
+            if (controller.signal.aborted) return;
+            finalized = true;
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantMsgId
+                  ? {
+                      ...m,
+                      content: res.final_answer,
+                      response: res,
+                      isStreaming: false,
+                      streamStatus: null,
+                    }
+                  : m,
+              ),
+            );
+            if (res.cv_draft) setCvDraft(res.cv_draft);
+            if (res.job_comparison) setComparison(res.job_comparison);
+            if (res.search_context_jobs !== undefined && res.search_context_jobs !== null) {
+              setChatContextJobs(res.search_context_jobs);
+              setChatContextSource(res.search_context_source ?? null);
+            } else if (/^\/(clear|reset)(\s+all)?$/i.test(query.trim())) {
+              setChatContextJobs([]);
+              setChatContextSource(null);
+            }
+            if (user) {
+              void loadUserThreads();
+            }
+          },
+          onError: (payload) => {
+            if (controller.signal.aborted) return;
+            finalized = true;
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantMsgId
+                  ? {
+                      ...m,
+                      content: payload.message || 'Không thể xử lý yêu cầu lúc này.',
+                      isStreaming: false,
+                      streamStatus: null,
+                    }
+                  : m,
+              ),
+            );
+          },
+          onDone: () => {
+            if (controller.signal.aborted) return;
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantMsgId
+                  ? { ...m, isStreaming: false, streamStatus: null }
+                  : m,
+              ),
+            );
+          },
         },
-      ]);
-      if (res.cv_draft) setCvDraft(res.cv_draft);
-      if (res.job_comparison) setComparison(res.job_comparison);
-      if (res.search_context_jobs !== undefined && res.search_context_jobs !== null) {
-        setChatContextJobs(res.search_context_jobs);
-        setChatContextSource(res.search_context_source ?? null);
-      } else if (/^\/(clear|reset)(\s+all)?$/i.test(query.trim())) {
-        setChatContextJobs([]);
-        setChatContextSource(null);
-      }
-      if (user) {
-        void loadUserThreads();
+        controller.signal,
+      );
+
+      if (!finalized && !controller.signal.aborted) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantMsgId
+              ? { ...m, isStreaming: false, streamStatus: null }
+              : m,
+          ),
+        );
       }
     } catch (err) {
+      const isAbort =
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === 'AbortError') ||
+        (err instanceof Error && err.name === 'AbortError');
+      if (isAbort) {
+        return;
+      }
       const msg = err instanceof ApiError ? err.detail : 'Không thể gửi tin nhắn tới Chatbot AI.';
-      setMessages((prev) => [...prev, { id: `err-${Date.now()}`, role: 'assistant', content: msg }]);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantMsgId
+            ? {
+                ...m,
+                content: msg,
+                isStreaming: false,
+                streamStatus: null,
+              }
+            : m,
+        ),
+      );
     } finally {
+      if (chatAbortRef.current === controller) {
+        chatAbortRef.current = null;
+      }
+      if (streamingMsgIdRef.current === assistantMsgId) {
+        streamingMsgIdRef.current = null;
+      }
       setIsSendingChat(false);
     }
   };
@@ -974,6 +1131,7 @@ export function App() {
           onRefreshThreads={handleRefreshThreads}
           onResetThread={() => void handleResetThread()}
           onSendQuery={handleSendChat}
+          onStopStream={handleStopChat}
           onActionCompleted={() => {
             if (user) void loadUserWorkspace();
             void fetchJobs({ page: jobsPage });

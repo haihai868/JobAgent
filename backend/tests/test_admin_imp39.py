@@ -172,7 +172,7 @@ def test_imp39_telemetry_callback_dedup_capture_resume_and_failsafe(client, db_s
     assert slash_log.latency_ms >= 1
     assert slash_log.status == AIExecutionStatus.SUCCESS.value
 
-    # 3. Guest stateless graph turn captures tokens & tool_calls with user_id=None
+    # 3. Authenticated turn without thread_id runs stateless_graph & captures tokens/tool_calls
     fake_stateless = MagicMock()
     fake_stateless.invoke.return_value = {
         "messages": [
@@ -187,14 +187,18 @@ def test_imp39_telemetry_callback_dedup_capture_resume_and_failsafe(client, db_s
         patch("app.api.v1.agent.is_llm_configured", return_value=True),
         patch("app.api.v1.agent.stateless_graph", fake_stateless),
     ):
-        guest_res = client.post("/api/v1/agent/chat", json={"query": "Tìm việc Python"})
-    assert guest_res.status_code == 200, guest_res.text
-    guest_log_id = guest_res.json()["log_id"]
-    guest_log = db_session.query(AIAgentLog).filter(AIAgentLog.id == uuid.UUID(guest_log_id)).first()
-    assert guest_log.user_id is None
-    assert guest_log.route_type == AIRouteType.GRAPH_STATELESS.value
-    assert guest_log.total_tokens == 120
-    assert any(tc["name"] == "search_jobs_in_db" for tc in guest_log.tool_calls)
+        stateless_res = client.post(
+            "/api/v1/agent/chat",
+            headers=user_headers,
+            json={"query": "Tìm việc Python"},
+        )
+    assert stateless_res.status_code == 200, stateless_res.text
+    stateless_log_id = stateless_res.json()["log_id"]
+    stateless_log = db_session.query(AIAgentLog).filter(AIAgentLog.id == uuid.UUID(stateless_log_id)).first()
+    assert stateless_log.user_id == uuid.UUID(user_data["id"])
+    assert stateless_log.route_type == AIRouteType.GRAPH_STATELESS.value
+    assert stateless_log.total_tokens == 120
+    assert any(tc["name"] == "search_jobs_in_db" for tc in stateless_log.tool_calls)
 
     # 4. Graph exception captures ERROR status + RATE_LIMIT_429 classification while returning graceful 200
     err_graph = MagicMock()
@@ -367,12 +371,18 @@ def test_imp39_metrics_hitl_feedback_idor_and_dashboard_activation(client, db_se
     assert fb_upd.status_code == 200
     assert fb_upd.json()["comment"] == "Thiếu mức lương chi tiết"
 
-    # Guest can rate their own guest log (user_id=None) -> 200
+    # Guest is blocked (401) even for legacy unowned logs; Owner A can rate l3 UP -> up_count >= 2
     fb_guest = client.post(
         "/api/v1/agent/feedback",
         json={"log_id": str(l4.id), "rating": "UP"},
     )
-    assert fb_guest.status_code == 200
+    assert fb_guest.status_code == 401
+    fb_up_l3 = client.post(
+        "/api/v1/agent/feedback",
+        headers=headers_a,
+        json={"log_id": str(l3.id), "rating": "UP"},
+    )
+    assert fb_up_l3.status_code == 200
 
     # 2. Provider-filtered metrics for 9router (AC-3)
     m7 = client.get("/api/v1/admin/ai/metrics?days=7&provider=9router", headers=admin_headers)

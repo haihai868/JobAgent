@@ -23,6 +23,7 @@ class ChatResponse(BaseModel):
     search_context_jobs: Optional[List[JobPickerOption]] = None
     search_context_source: Optional[str] = None
     log_id: Optional[str] = None
+    ttft_ms: Optional[int] = None
 
 
 class ResumeRequest(BaseModel):

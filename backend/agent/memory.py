@@ -170,13 +170,35 @@ def save_user_long_term_preferences(
     user_id: str,
     prefs_update: Dict[str, Any],
     store: Optional[PersistentLongTermStore] = None,
+    *,
+    remove_locations: Optional[List[str]] = None,
+    remove_skills: Optional[List[str]] = None,
+    remove_roles: Optional[List[str]] = None,
+    clear_workplace_type: bool = False,
 ) -> Dict[str, Any]:
-    """Merge and persist user preferences into Long-Term Store."""
-    if not user_id or not prefs_update:
+    """Merge, negate/override, and persist user preferences into Long-Term Store."""
+    has_removals = bool(remove_locations or remove_skills or remove_roles or clear_workplace_type)
+    if not user_id or (not prefs_update and not has_removals):
         return get_user_long_term_preferences(user_id, store=store)
 
     active_store = store or long_term_store
     current = get_user_long_term_preferences(user_id, store=active_store)
+
+    if clear_workplace_type and "workplace_type" not in (prefs_update or {}):
+        current.pop("workplace_type", None)
+
+    removal_map = {
+        "preferred_locations": {str(x).strip().lower() for x in (remove_locations or []) if str(x).strip()},
+        "preferred_skills": {str(x).strip().lower() for x in (remove_skills or []) if str(x).strip()},
+        "target_roles": {str(x).strip().lower() for x in (remove_roles or []) if str(x).strip()},
+    }
+    for field_name, rem_set in removal_map.items():
+        if rem_set and isinstance(current.get(field_name), list):
+            current[field_name] = [
+                elem for elem in current[field_name] if str(elem).strip().lower() not in rem_set
+            ]
+            if not current[field_name]:
+                current.pop(field_name, None)
 
     # Merge list fields uniquely
     list_fields = {
@@ -186,17 +208,21 @@ def save_user_long_term_preferences(
         "disliked_companies",
         "career_notes",
     }
-    for k, v in prefs_update.items():
+    for k, v in (prefs_update or {}).items():
         if v is None:
             continue
         if k in list_fields and isinstance(v, list):
             existing_list = current.get(k, [])
             if not isinstance(existing_list, list):
                 existing_list = []
+            existing_lower = {str(x).strip().lower() for x in existing_list}
+            rem_set = removal_map.get(k, set())
             merged = list(existing_list)
             for elem in v:
-                if elem and elem not in merged:
-                    merged.append(elem)
+                elem_s = str(elem).strip()
+                if elem_s and elem_s.lower() not in existing_lower and elem_s.lower() not in rem_set:
+                    merged.append(elem_s)
+                    existing_lower.add(elem_s.lower())
             if merged:
                 current[k] = merged
         else:
@@ -273,31 +299,35 @@ def clear_user_long_term_memory(
     invalidate_long_term_memory_cache(str(user_id))
 
 
-# Known catalogs for fast deterministic extraction of implicit preferences
+# Known catalogs for fast deterministic extraction of implicit preferences (VN-only LTM location scope)
 _LOCATION_PATTERNS = {
-    "Hanoi": [r"\bhà nội\b", r"\bhanoi\b", r"\bhn\b"],
-    "Ho Chi Minh City": [r"\btp\.?\s*hcm\b", r"\bhồ chí minh\b", r"\bsài gòn\b", r"\bhcm\b", r"\bhcmc\b"],
-    "Da Nang": [r"\bđà nẵng\b", r"\bda nang\b"],
+    "Hanoi": [r"\bhà nội\b", r"\bha noi\b", r"\bhanoi\b", r"\bhn\b"],
+    "Ho Chi Minh City": [r"\btp\.?\s*hcm\b", r"\bhồ chí minh\b", r"\bho chi minh\b", r"\bsài gòn\b", r"\bsai gon\b", r"\bhcm\b", r"\bhcmc\b"],
+    "Da Nang": [r"\bđà nẵng\b", r"\bda nang\b", r"\bdanang\b"],
+    "Hai Phong": [r"\bhải phòng\b", r"\bhai phong\b"],
+    "Can Tho": [r"\bcần thơ\b", r"\bcan tho\b"],
+    "Hue": [r"\bthừa thiên huế\b", r"\bthua thien hue\b", r"\btp\.?\s*huế\b", r"(?:ở|tại|sang|tới|về|bỏ)\s+huế\b"],
+    "Binh Duong": [r"\bbình dương\b", r"\bbinh duong\b"],
+    "Bac Ninh": [r"\bbắc ninh\b", r"\bbac ninh\b"],
+    "Dong Nai": [r"\bđồng nai\b", r"\bdong nai\b", r"\bbiên hòa\b", r"\bbien hoa\b"],
 }
 
-_SKILL_CATALOG = {
-    "Python": [r"\bpython\b"],
-    "FastAPI": [r"\bfastapi\b"],
-    "Django": [r"\bdjango\b"],
-    "React": [r"\breact(?:js)?\b"],
-    "TypeScript": [r"\btypescript\b"],
-    "Node.js": [r"\bnode\.?js\b"],
-    "Golang": [r"\bgolang\b", r"\bgo\s+(?:developer|engineer|dev|lang|language)\b", r"\bngôn\s+ngữ\s+go\b"],
-    "Java": [r"\bjava\b"],
-    "Spring Boot": [r"\bspring\s*boot\b"],
-    "Docker": [r"\bdocker\b"],
-    "Kubernetes": [r"\bkubernetes\b", r"\bk8s\b"],
-    "PostgreSQL": [r"\bpostgres(?:ql)?\b"],
-    "Redis": [r"\bredis\b"],
-    "AWS": [r"\baws\b"],
-    "PyTorch": [r"\bpytorch\b"],
-    "LangChain": [r"\blangchain\b"],
-    "AI/LLM": [r"\bllm\b", r"\blanggraph\b", r"\bgenai\b"],
+_CANONICAL_SKILL_DISPLAY_OVERRIDES = {
+    "aws": "AWS",
+    "google_cloud_platform": "GCP",
+    "golang": "Golang",
+    "dotnet": ".NET",
+}
+
+_SAFE_SHORT_SKILL_KEYS = {
+    "cplusplus", "csharp", "dotnet", "sql", "aws", "gcp", "php", "git", "vue", "dbt", "ios", "etl", "nlp", "rag",
+}
+
+_AMBIGUOUS_SINGLE_TOKENS = {
+    "go", "c", "r", "ai", "ml", "ui", "ux", "bi", "qa", "pm", "ba", "it", "hr",
+    "db", "os", "io", "js", "ts", "py", "ci", "cd", "pr", "ok",
+    "rest", "api", "app", "web", "data", "code", "dev", "ops", "test", "agile", "lead", "cloud",
+    "excel", "word", "product", "design",
 }
 
 _ROLE_CATALOG = {
@@ -316,14 +346,130 @@ _PREFERENCE_INTENT_CUES = (
     "chỉ muốn", "chỉ tìm", "chỉ quan tâm", "chỉ làm", "chỉ nhận", "ưu tiên",
     "kỳ vọng", "mong muốn", "tối thiểu",
     "không thích", "né ", "thích ", "sở thích",
+    "không muốn ", "không ở", "không làm onsite", "không làm hybrid", "không làm remote",
+    "không dùng", "bỏ kỹ năng", "chuyển sang", "đổi sang", "thay bằng", "đổi ý",
     "lương trên", "lương từ", "trở lên",
-    "i am", "i'm", "i prefer", "i want", "only interested", "remote only", "minimum salary", "looking for",
+    "i am", "i'm", "i prefer", "i want", "only interested", "remote only", "minimum salary",
+    "looking for", "no longer want", "switch to", "don't want",
+)
+
+_NEGATION_CLAUSE_CUES = (
+    "không muốn", "không còn muốn", "không ở", "không làm", "không thích", "không dùng",
+    "ngừng", "hủy", "bỏ ", "loại bỏ", "don't want", "no longer", "stop ", "drop ", "remove ", "avoid ",
+)
+
+_POSITIVE_SWITCH_SPLIT_RE = re.compile(
+    r"\b(?:chuyển sang|đổi sang|thay bằng|switch to|instead(?:\s+of)?)\b",
+    flags=re.IGNORECASE,
 )
 
 
 def _has_long_term_preference_intent(text_lower: str) -> bool:
     """Return True only when text states persistent personal identity or preferences, not casual search."""
-    return any(cue in text_lower for cue in _PREFERENCE_INTENT_CUES)
+    if any(cue in text_lower for cue in _PREFERENCE_INTENT_CUES):
+        return True
+    if re.search(r"\bbỏ\s+[a-zA-ZÀ-ỹ0-9\+\#\.]{2,}", text_lower):
+        return True
+    return False
+
+
+def _clean_ltm_skill_display(canonical_name: str, display_name: str) -> str:
+    """Normalize Lightcast display names for clean, human-friendly LTM display."""
+    if canonical_name in _CANONICAL_SKILL_DISPLAY_OVERRIDES:
+        return _CANONICAL_SKILL_DISPLAY_OVERRIDES[canonical_name]
+    cleaned = re.sub(r"\s*\([^)]*\)\s*$", "", str(display_name or "")).strip()
+    return cleaned or display_name
+
+
+def _extract_taxonomy_skills_from_text(text: str) -> List[str]:
+    """Extract canonical technical skills in O(1) via TaxonomyService RAM cache without false positives."""
+    if not text:
+        return []
+    from app.services.taxonomy_service import TaxonomyService, clean_lookup_key
+
+    TaxonomyService.ensure_initialized(None)
+    tokens = re.findall(r"(?:\.[a-zA-Z0-9]+|[\w\+\#]+(?:[\.\-][\w\+\#]+)*)", text, flags=re.UNICODE)
+    found: List[str] = []
+    seen_canon: set[str] = set()
+
+    def _register_canonical(canon: str) -> None:
+        if canon in seen_canon:
+            return
+        dto = TaxonomyService._skills_by_canonical.get(canon)
+        if not dto or dto.category != "technical":
+            return
+        seen_canon.add(canon)
+        found.append(_clean_ltm_skill_display(dto.canonical_name, dto.display_name))
+
+    # Contextual explicit forms for ambiguous short languages (e.g., "go developer", "ngôn ngữ go")
+    text_lower = text.lower()
+    if re.search(r"\b(?:golang|go\s+(?:developer|engineer|dev|lang|language)|ngôn\s+ngữ\s+go)\b", text_lower):
+        _register_canonical("golang")
+    if re.search(r"\bngôn\s+ngữ\s+c\b", text_lower):
+        dto_c = TaxonomyService._lookup_in_ram("c")
+        if dto_c:
+            _register_canonical(dto_c.canonical_name)
+
+    n_tokens = len(tokens)
+    for i in range(n_tokens):
+        for n in (3, 2, 1):
+            if i + n > n_tokens:
+                continue
+            phrase = " ".join(tokens[i : i + n])
+            key = clean_lookup_key(phrase)
+            if not key:
+                continue
+            if n == 1:
+                raw_l = tokens[i].lower()
+                if raw_l in _AMBIGUOUS_SINGLE_TOKENS or (len(key) < 3 and key not in _SAFE_SHORT_SKILL_KEYS):
+                    continue
+            canon = TaxonomyService._alias_to_canonical.get(key) or TaxonomyService._alias_to_canonical.get(
+                key.replace(" ", "")
+            )
+            if canon:
+                _register_canonical(canon)
+    return found
+
+
+def _extract_locations_from_text(text_lower: str) -> List[str]:
+    """Extract canonical Vietnam locations only (non-VN cities are ignored in LTM)."""
+    locations: List[str] = []
+    for canonical_loc, patterns in _LOCATION_PATTERNS.items():
+        if any(re.search(p, text_lower) for p in patterns):
+            locations.append(canonical_loc)
+    return locations
+
+
+def _split_preference_clauses(text: str) -> List[Tuple[str, bool]]:
+    """
+    Split user utterance into sub-clauses paired with `is_negated`.
+    Handles switch transitions like "không muốn ở Hà Nội nữa, chuyển sang TP.HCM".
+    """
+    raw_chunks = [c.strip() for c in re.split(r"[,;!\n]+|\.(?=\s|$)", text) if c and c.strip()]
+    clauses: List[Tuple[str, bool]] = []
+    for chunk in raw_chunks:
+        parts = _POSITIVE_SWITCH_SPLIT_RE.split(chunk)
+        for idx, part in enumerate(parts):
+            p = part.strip()
+            if not p:
+                continue
+            if idx > 0:
+                # Portion after "chuyển sang" / "switch to" is an affirmative replacement
+                clauses.append((p, False))
+                continue
+            subparts = re.split(
+                r"\b(?:và|nhưng|mà|and|but)\s+(?=(?:không|no longer|don't|bỏ)\b)",
+                p,
+                flags=re.IGNORECASE,
+            )
+            for sp in subparts:
+                sp_clean = sp.strip()
+                if not sp_clean:
+                    continue
+                sp_l = sp_clean.lower()
+                is_neg = any(neg in sp_l for neg in _NEGATION_CLAUSE_CUES)
+                clauses.append((sp_clean, is_neg))
+    return clauses
 
 
 def extract_and_save_user_preferences(
@@ -332,8 +478,8 @@ def extract_and_save_user_preferences(
     store: Optional[PersistentLongTermStore] = None,
 ) -> Dict[str, Any]:
     """
-    Automatically extract implicit user preferences from conversational input
-    and persist them into Long-Term Memory Store.
+    Automatically extract implicit user preferences (and preference negations/overrides)
+    from conversational input and persist them into Long-Term Memory Store.
     Only persists when the message expresses explicit identity or long-term preference cues.
     """
     if not user_id or not text or text.strip().startswith("/"):
@@ -344,42 +490,82 @@ def extract_and_save_user_preferences(
         return get_user_long_term_preferences(user_id, store=store)
 
     extracted: Dict[str, Any] = {}
+    remove_locations: List[str] = []
+    remove_skills: List[str] = []
+    clear_workplace_type = False
 
-    # 1. Locations
-    locations = []
-    for canonical_loc, patterns in _LOCATION_PATTERNS.items():
-        if any(re.search(p, text_lower) for p in patterns):
-            locations.append(canonical_loc)
-    if locations:
-        extracted["preferred_locations"] = locations
+    aff_locations: List[str] = []
+    aff_skills: List[str] = []
+    aff_workplace: Optional[str] = None
 
-    # 2. Workplace type (Remote / Hybrid / Onsite)
-    if any(k in text_lower for k in ["remote", "làm từ xa", "work from home", "wfh"]):
-        extracted["workplace_type"] = "Remote"
-    elif any(k in text_lower for k in ["hybrid", "linh hoạt"]):
-        extracted["workplace_type"] = "Hybrid"
-    elif any(k in text_lower for k in ["onsite", "tại văn phòng"]):
-        extracted["workplace_type"] = "Onsite"
+    for clause_text, is_negated in _split_preference_clauses(text):
+        c_lower = clause_text.lower()
+        clause_locs = _extract_locations_from_text(c_lower)
+        clause_skills = _extract_taxonomy_skills_from_text(clause_text)
 
-    # 3. Minimum Salary (e.g., "trên 25 triệu", "tối thiểu 30m", "lương 35tr", "$2000")
-    sal_match_vnd = re.search(
-        r"(?:lương|mức lương|tối thiểu|trên|từ|>|>=)\s*(\d{1,3})\s*(?:triệu|tr\b|m\b|củ)",
+        clause_wp: Optional[str] = None
+        if any(k in c_lower for k in ("remote", "làm từ xa", "work from home", "wfh")):
+            clause_wp = "Remote"
+        elif any(k in c_lower for k in ("hybrid", "linh hoạt")):
+            clause_wp = "Hybrid"
+        elif any(k in c_lower for k in ("onsite", "on-site", "tại văn phòng")):
+            clause_wp = "Onsite"
+
+        if is_negated:
+            for loc in clause_locs:
+                if loc not in remove_locations:
+                    remove_locations.append(loc)
+            for sk in clause_skills:
+                if sk not in remove_skills:
+                    remove_skills.append(sk)
+            if clause_wp is not None:
+                clear_workplace_type = True
+        else:
+            for loc in clause_locs:
+                if loc not in aff_locations:
+                    aff_locations.append(loc)
+            for sk in clause_skills:
+                if sk not in aff_skills:
+                    aff_skills.append(sk)
+            if clause_wp is not None:
+                aff_workplace = clause_wp
+
+    aff_loc_set = {x.lower() for x in remove_locations}
+    aff_locations = [x for x in aff_locations if x.lower() not in aff_loc_set]
+    rem_sk_set = {x.lower() for x in remove_skills}
+    aff_skills = [x for x in aff_skills if x.lower() not in rem_sk_set]
+
+    if aff_locations:
+        extracted["preferred_locations"] = aff_locations
+    if aff_skills:
+        extracted["preferred_skills"] = aff_skills
+    if aff_workplace:
+        extracted["workplace_type"] = aff_workplace
+        clear_workplace_type = False
+
+    # 3. Minimum Salary (USD first to avoid confusion with VND millions, then VND)
+    sal_match_usd = re.search(
+        r"(?:\$\s*(\d{3,5})|(\d{3,5})\s*(?:usd|\$))",
         text_lower,
     )
-    if not sal_match_vnd:
-        sal_match_vnd = re.search(r"(\d{1,3})\s*(?:triệu|tr\b|m\b|củ)\s*(?:trở lên|tối thiểu)?", text_lower)
-    if sal_match_vnd:
-        val = int(sal_match_vnd.group(1))
-        if 5 <= val <= 200:
-            extracted["min_salary"] = val * 1_000_000
-
-    # 4. Skills
-    skills = []
-    for canonical_skill, patterns in _SKILL_CATALOG.items():
-        if any(re.search(p, text_lower) for p in patterns):
-            skills.append(canonical_skill)
-    if skills:
-        extracted["preferred_skills"] = skills
+    if sal_match_usd:
+        raw_usd = sal_match_usd.group(1) or sal_match_usd.group(2)
+        val_usd = int(raw_usd)
+        if 200 <= val_usd <= 50000:
+            extracted["min_salary"] = val_usd
+            extracted["min_salary_currency"] = "USD"
+    else:
+        sal_match_vnd = re.search(
+            r"(?:lương|mức lương|tối thiểu|trên|từ|>|>=)\s*(\d{1,3})\s*(?:triệu|tr\b|m\b|củ)",
+            text_lower,
+        )
+        if not sal_match_vnd:
+            sal_match_vnd = re.search(r"(\d{1,3})\s*(?:triệu|tr\b|m\b|củ)\s*(?:trở lên|tối thiểu)?", text_lower)
+        if sal_match_vnd:
+            val = int(sal_match_vnd.group(1))
+            if 5 <= val <= 200:
+                extracted["min_salary"] = val * 1_000_000
+                extracted["min_salary_currency"] = "VND"
 
     # 5. Target Roles
     roles = []
@@ -398,8 +584,15 @@ def extract_and_save_user_preferences(
     if notes:
         extracted["career_notes"] = notes
 
-    if extracted:
-        return save_user_long_term_preferences(user_id, extracted, store=store)
+    if extracted or remove_locations or remove_skills or clear_workplace_type:
+        return save_user_long_term_preferences(
+            user_id,
+            extracted,
+            store=store,
+            remove_locations=remove_locations or None,
+            remove_skills=remove_skills or None,
+            clear_workplace_type=clear_workplace_type,
+        )
     return get_user_long_term_preferences(user_id, store=store)
 
 
@@ -483,27 +676,34 @@ def build_long_term_memory_block(
     if roles:
         lines.append(f"- Vị trí mục tiêu (Target Roles): {', '.join(roles)}")
 
-    # Merge core skills
-    skills = list(dict.fromkeys((domain_info.get("profile_skills") or []) + (prefs.get("preferred_skills") or [])))
-    if skills:
-        lines.append(f"- Kỹ năng cốt lõi & Ưu tiên: {', '.join(skills[:12])}")
+    # Background profile skills (kept separate from explicit LTM preferred_skills)
+    profile_skills = domain_info.get("profile_skills") or []
+    if profile_skills:
+        lines.append(f"- Kỹ năng cốt lõi (Hồ sơ): {', '.join(profile_skills[:12])}")
 
-    # Locations & Workplace type
+    # Locations, Workplace type & explicit LTM Preferred Skills
     locs = prefs.get("preferred_locations") or []
     wp_type = prefs.get("workplace_type")
+    pref_skills = prefs.get("preferred_skills") or []
     loc_parts = []
     if locs:
         loc_parts.append(f"Địa điểm: {', '.join(locs)}")
     if wp_type:
         loc_parts.append(f"Hình thức: {wp_type}")
+    if pref_skills:
+        loc_parts.append(f"Kỹ năng ưu tiên: {', '.join(pref_skills)}")
     if loc_parts:
         lines.append(f"- Sở thích làm việc: {' | '.join(loc_parts)}")
 
-    # Min salary
+    # Min salary (USD or VND)
     min_sal = prefs.get("min_salary")
     if min_sal:
-        sal_m = min_sal // 1_000_000 if min_sal >= 1_000_000 else min_sal
-        lines.append(f"- Mức lương kỳ vọng tối thiểu: >= {sal_m} triệu VND")
+        currency = str(prefs.get("min_salary_currency") or "").upper()
+        if currency == "USD" or (not currency and min_sal < 100_000):
+            lines.append(f"- Mức lương kỳ vọng tối thiểu: >= ${min_sal:,} USD")
+        else:
+            sal_m = min_sal // 1_000_000 if min_sal >= 1_000_000 else min_sal
+            lines.append(f"- Mức lương kỳ vọng tối thiểu: >= {sal_m} triệu VND")
 
     # Career notes
     notes = prefs.get("career_notes") or []
@@ -525,6 +725,55 @@ def build_long_term_memory_block(
     with _LTM_CACHE_LOCK:
         _LTM_BLOCK_CACHE[cache_key] = (now + LTM_CACHE_TTL_SECONDS, block)
     return block
+
+
+def build_compact_supervisor_memory_block(
+    user_id: Optional[str],
+    store: Optional[PersistentLongTermStore] = None,
+) -> str:
+    """
+    Build an ultra-compact LTM routing summary (<= 3 lines) for `supervisor`:
+    retains profile presence, saved-job count, and high-level work preferences
+    while omitting the full skill array, saved-job UUIDs, and episodic logs.
+    """
+    if not user_id:
+        return ""
+
+    active_store = store or long_term_store
+    domain_info = _fetch_domain_profile_and_saved_summary(str(user_id))
+    prefs = get_user_long_term_preferences(str(user_id), store=active_store)
+
+    lines: List[str] = []
+    profile_skills = domain_info.get("profile_skills") or []
+    profile_roles = domain_info.get("profile_roles") or []
+    profile_summary = (domain_info.get("profile_summary") or "").strip()
+    if profile_skills or profile_roles or profile_summary:
+        role_text = ", ".join(profile_roles[:2]) or "chưa đặt"
+        lines.append(f"- Hồ sơ: có ({len(profile_skills)} kỹ năng, vai trò: {role_text})")
+    else:
+        lines.append("- Hồ sơ: trống")
+
+    saved_jobs = domain_info.get("saved_jobs") or []
+    if saved_jobs:
+        lines.append(f"- Việc làm đã lưu: {len(saved_jobs)} mục")
+
+    pref_parts: List[str] = []
+    if prefs.get("workplace_type"):
+        pref_parts.append(f"workplace_type={prefs['workplace_type']}")
+    if prefs.get("preferred_locations"):
+        pref_parts.append(f"preferred_locations={', '.join(prefs['preferred_locations'][:3])}")
+    if prefs.get("preferred_skills"):
+        pref_parts.append(f"preferred_skills={', '.join(prefs['preferred_skills'][:4])}")
+    if prefs.get("min_salary"):
+        cur = str(prefs.get("min_salary_currency") or "").upper()
+        if cur == "USD" or (not cur and int(prefs["min_salary"]) < 100_000):
+            pref_parts.append(f"min_salary=${int(prefs['min_salary']):,} USD")
+        else:
+            pref_parts.append(f"min_salary={prefs['min_salary']}")
+    if pref_parts:
+        lines.append(f"- Sở thích làm việc: {' | '.join(pref_parts)}")
+
+    return "\n".join(lines)
 
 
 # =====================================================================
@@ -659,6 +908,7 @@ def build_memory_context_messages(
     include_worker_results_in_current_turn: bool = True,
     user_id: Optional[str] = None,
     store: Optional[PersistentLongTermStore] = None,
+    compact_ltm: bool = False,
 ) -> List[BaseMessage]:
     """
     Construct the optimized context messages for LLM invocation:
@@ -676,7 +926,11 @@ def build_memory_context_messages(
 
     # Inject Tầng 3: Long-Term Persistent Memory
     if user_id:
-        ltm_block = build_long_term_memory_block(user_id, store=store)
+        ltm_block = (
+            build_compact_supervisor_memory_block(user_id, store=store)
+            if compact_ltm
+            else build_long_term_memory_block(user_id, store=store)
+        )
         if ltm_block and ltm_block.strip():
             system_content_parts.append(
                 f"[HỒ SƠ & BỘ NHỚ DÀI HẠN CỦA NGƯỜI DÙNG (LONG-TERM MEMORY)]:\n{ltm_block.strip()}"

@@ -55,6 +55,7 @@ const ROUTE_LABELS: Record<string, string> = {
 const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
   SUCCESS: { label: 'Thành công', cls: 'badge-emerald' },
   INTERRUPTED: { label: 'Chờ xác nhận', cls: 'badge-accent' },
+  CANCELLED: { label: 'Đã dừng', cls: '' },
   ERROR: { label: 'Lỗi', cls: 'badge-amber' },
 };
 
@@ -306,7 +307,10 @@ export const AdminAIMonitoringView: React.FC = () => {
               {Math.round(metrics.summary.p50_latency_ms)} / {Math.round(metrics.summary.p95_latency_ms)} ms
             </div>
             <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
-              Trung bình: {metrics.summary.avg_latency_ms} ms
+              Trung bình: {metrics.summary.avg_latency_ms} ms •{' '}
+              {metrics.summary.ttft_p50_ms != null && metrics.summary.ttft_p95_ms != null
+                ? `TTFT P50/P95: ${Math.round(metrics.summary.ttft_p50_ms)} / ${Math.round(metrics.summary.ttft_p95_ms)} ms`
+                : 'TTFT: Chưa có lượt stream'}
             </div>
           </div>
 
@@ -549,6 +553,7 @@ export const AdminAIMonitoringView: React.FC = () => {
           <option value="">Mọi trạng thái</option>
           <option value="SUCCESS">Thành công</option>
           <option value="INTERRUPTED">Chờ xác nhận</option>
+          <option value="CANCELLED">Đã dừng</option>
           <option value="ERROR">Lỗi</option>
         </select>
 
@@ -681,6 +686,7 @@ export const AdminAIMonitoringView: React.FC = () => {
                     <td>
                       <div style={{ fontSize: 12.5, fontWeight: 600 }}>{log.latency_ms} ms</div>
                       <div style={{ fontSize: 11.5, color: 'var(--color-text-muted)' }}>
+                        {log.ttft_ms != null ? `TTFT ${log.ttft_ms} ms • ` : ''}
                         {log.total_tokens != null
                           ? `${log.total_tokens.toLocaleString('vi-VN')} tokens`
                           : '0 tokens'}
@@ -828,8 +834,11 @@ export const AdminAIMonitoringView: React.FC = () => {
                   </strong>
                 </div>
                 <div>
-                  <div style={{ color: 'var(--color-text-muted)', fontSize: 11.5 }}>Độ trễ thực thi</div>
-                  <strong>{selectedLog.latency_ms} ms</strong>
+                  <div style={{ color: 'var(--color-text-muted)', fontSize: 11.5 }}>Độ trễ / TTFT</div>
+                  <strong>
+                    {selectedLog.latency_ms} ms
+                    {selectedLog.ttft_ms != null ? ` (TTFT: ${selectedLog.ttft_ms} ms)` : ''}
+                  </strong>
                 </div>
                 <div>
                   <div style={{ color: 'var(--color-text-muted)', fontSize: 11.5 }}>Tokens (Vào / Ra / Tổng)</div>

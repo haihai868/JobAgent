@@ -2,9 +2,11 @@ import re
 from typing import Any, Dict, List, Optional
 
 from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.runnables import Runnable
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core.stream_progress import emit_stream_status
 from app.integrations.llm import is_llm_configured, model as default_llm_model
 from app.integrations.search.base import RawWebJobHit
 from app.integrations.search.tavily_job_provider import compute_web_external_id
@@ -287,6 +289,8 @@ class WebJobExtractionService:
 
         try:
             structured_llm = active_llm.with_structured_output(BatchExtractedWebJobs)
+            if isinstance(structured_llm, Runnable):
+                structured_llm = structured_llm.with_config(tags=["internal_structured"])
             return structured_llm.invoke([
                 SystemMessage(content=sys_prompt),
                 HumanMessage(content=user_prompt),
@@ -306,6 +310,7 @@ class WebJobExtractionService:
         if not hits:
             return []
 
+        emit_stream_status("extracting_jobs", "Đang chuẩn hóa danh sách việc làm...")
         TaxonomyService.ensure_initialized(db)
         selected_hits = hits[:max_items]
         sanitized_pairs: List[tuple[RawWebJobHit, str]] = []

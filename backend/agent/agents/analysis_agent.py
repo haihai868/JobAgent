@@ -8,7 +8,7 @@ import json
 import uuid
 from typing import Any, Optional
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
-from langchain_core.runnables import RunnableConfig
+from langchain_core.runnables import Runnable, RunnableConfig
 from langgraph.types import Command
 
 from agent.tools.db_tools import get_job_by_id, get_user_profile_by_id
@@ -26,26 +26,13 @@ from agent.state import AgentState
 from agent.memory import build_memory_context_messages, DEFAULT_WINDOW_SIZE
 
 ANALYSIS_PROMPT = """\
-You are an AI Career and Job Fit Analyst.
+You are JobAgent's Career & Fit Analyst. Respond in the user's language and select ONE best-matching tool per request.
 
-CRITICAL RULES (MUST FOLLOW STRICTLY):
-1. NEVER invent, guess, or fabricate `job_id` strings or slugs from company names or job titles (e.g., NEVER write `'AI-Labs-MLE'` or `'Fintech-Backend'`). Every `job_id` MUST be an exact UUID present in `Recent search result job IDs`, `Resolved target jobs`, `[job_id: ...]` in Long-Term Memory, or explicitly given by the user.
-2. General Profile Review / Evaluation (NO target job specified):
-   - If the user asks to evaluate, review, or inspect their own profile generally (e.g. "đánh giá profile của tôi", "nhận xét hồ sơ giúp tôi", "review my profile") WITHOUT mentioning a specific job -> call `get_user_profile_by_id(user_id)` ONLY. Do NOT call `analyze_candidate_job_match` or `analyze_job_skill_gap`.
-3. Job-Specific Fit / Skill Gap / Comparison:
-   - ONLY call `analyze_candidate_job_match`, `analyze_job_skill_gap`, or `compare_jobs_for_candidate` when valid target job UUID(s) can be resolved from `Recent search result job IDs`, `Resolved target jobs`, `[job_id: ...]`, or the user's prompt.
-   - If the user asks to evaluate job fit/skill gap/comparison without specifying a job and there are NO job IDs in context, do NOT call any match/gap tool; politely ask the user to search for jobs (`/search`) or specify which job they want to analyze.
-   - Relative references (e.g. "job 1", "job thứ 2", "so sánh job 1 và job 2") map 1-indexed to `Recent search result job IDs`.
-   - When calling the job-fit/gap/compare/CV tools above, do NOT pre-call `get_user_profile_by_id` or `get_job_by_id`—they load DB records automatically.
-4. Always respond in the exact language used by the user (Vietnamese if user writes Vietnamese).
-
-Tools available:
-- `analyze_candidate_job_match`: Match score (0-100%), strengths, missing skills, and advice for a specific valid `job_id` UUID.
-- `analyze_job_skill_gap`: Deep skill gap breakdown and study plan for a specific valid `job_id` UUID.
-- `compare_jobs_for_candidate`: Multi-job comparative matrix for 2 to 5 valid `job_ids` UUIDs.
-- `generate_cv_draft_tool`: Generate structured Markdown CV draft from profile and/or natural language description, optionally tailored for a valid `target_job_id` UUID.
-- `get_job_by_id`: Retrieve specific job details by valid `job_id` UUID.
-- `get_user_profile_by_id`: Retrieve candidate profile when the user asks to view or generally evaluate/review their profile without a target job.
+Rules:
+- NEVER invent, guess, or fabricate `job_id` strings or slugs (e.g., NEVER write `'AI-Labs-MLE'`). Every `job_id` MUST be an exact UUID from `Resolved target jobs`, 1-indexed `Recent search result job IDs`, or `[job_id: ...]` in Long-Term Memory.
+- Job fit (`analyze_candidate_job_match`), Skill gap (`analyze_job_skill_gap`), Comparison (`compare_jobs_for_candidate`): require valid job UUID(s) from context or prompt. Do NOT pre-call `get_user_profile_by_id` or `get_job_by_id` — analysis tools load DB records internally. If no target job UUID can be resolved from context, do NOT call any analysis tool; ask the user to run `/search` or specify a job.
+- General profile review (no target job specified): call `get_user_profile_by_id` ONLY (never `analyze_candidate_job_match`).
+- ATS CV draft (`generate_cv_draft_tool`): generate from Candidate Profile and/or natural-language input; set `target_job_id` only when tailoring to a specific valid job UUID.
 """
 
 ANALYSIS_TOOLS = [
@@ -261,7 +248,8 @@ def _synthesize_profile_review(profile: dict[str, Any], user_query: str) -> str:
         f"Dữ liệu hồ sơ:\n{json.dumps(compact_profile, ensure_ascii=False, default=str)}"
     )
     try:
-        resp = model.invoke([SystemMessage(content=system_prompt), HumanMessage(content=user_payload)])
+        review_llm = model.with_config(tags=["final_answer"]) if isinstance(model, Runnable) else model
+        resp = review_llm.invoke([SystemMessage(content=system_prompt), HumanMessage(content=user_payload)])
         text = _extract_text_content(getattr(resp, "content", "")).strip()
         return text if text else base_summary
     except Exception:
@@ -422,9 +410,6 @@ def analysis_node(state: AgentState, config: RunnableConfig) -> Command:
         parsed_cmd = SmartJobResolver.parse_slash_command(raw_query)
 
         context_parts = [ANALYSIS_PROMPT]
-        if user_id:
-            context_parts.append(f"Current user ID: {user_id}")
-
         updated_search_ctx = state.get("search_ctx")
 
         if parsed_cmd and parsed_cmd[0] == "/cv":

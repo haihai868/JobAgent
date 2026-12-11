@@ -114,15 +114,11 @@ def test_tc15b_03_empty_ctx_no_saved_falls_back_to_random_and_seeds(client, db_s
     assert res2.json()["skill_gap_analysis"]["job_id"] == first_random_id
 
 
-def test_tc15b_04_guest_mode_goes_directly_to_random(client, db_session):
-    """TC-15B-04: Unauthenticated guest user skips saved jobs and gets random fallback."""
+def test_tc15b_04_unauthenticated_chat_requires_login(client, db_session):
+    """TC-15B-04: Unauthenticated user receives HTTP 401 on Chatbot AI /match command."""
     thread_id = f"th_guest_{uuid.uuid4().hex[:8]}"
     res1 = client.post("/api/v1/agent/chat", json={"query": "/match 1", "thread_id": thread_id})
-    assert res1.status_code == 200
-    body1 = res1.json()
-    assert body1["job_picker"] is not None
-    assert body1["job_picker"]["picker_source"] == "random"
-    assert 1 <= len(body1["job_picker"]["items"]) <= 5
+    assert res1.status_code == 401
 
 
 def test_tc15b_05_and_06_strict_search_ctx_isolation(client, db_session):

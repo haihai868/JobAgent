@@ -176,15 +176,19 @@ def build_retrieved_contexts(
     turn_trace: Optional[TurnTrace],
     chat_response: Any,
     max_chars_per_context: int = 4000,
+    saved_jobs_contexts: Optional[List[str]] = None,
 ) -> List[str]:
     """
     Build Ragas-compatible `retrieved_contexts` from `ToolMessage` payloads,
-    `ChatResponse.search_context_jobs`, and structured analysis artifacts.
+    `ChatResponse.search_context_jobs`, `saved_jobs_contexts`, and structured analysis artifacts.
     """
     raw_items: List[str] = []
 
     if turn_trace and turn_trace.tool_contexts:
         raw_items.extend(turn_trace.tool_contexts)
+
+    if saved_jobs_contexts:
+        raw_items.extend(str(s) for s in saved_jobs_contexts if str(s or "").strip())
 
     ctx_jobs = getattr(chat_response, "search_context_jobs", None) or []
     for opt in ctx_jobs:
@@ -193,7 +197,8 @@ def build_retrieved_contexts(
             continue
         snippet = (
             f"[Job ID: {d.get('id', '')}] {d.get('title', '')} @ {d.get('company', '')} "
-            f"| Location: {d.get('location', '')} | Salary: {d.get('salary_range') or 'Thỏa thuận'} "
+            f"| Location: {d.get('location', '')} | Employment Type: {d.get('employment_type') or 'Full-time'} "
+            f"| Salary: {d.get('salary_range') or 'Thỏa thuận'} "
             f"| Snippet: {d.get('description_snippet') or ''}"
         ).strip()
         raw_items.append(snippet)

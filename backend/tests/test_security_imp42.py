@@ -1,4 +1,5 @@
 import os
+import uuid
 from unittest.mock import patch
 import pytest
 from fastapi.middleware.cors import CORSMiddleware
@@ -164,6 +165,13 @@ def test_cors_origins_configured_strictly():
 def test_rate_limiting_auth_and_chat(client):
     """Verify rate limiting returns 429 with Retry-After on /auth/* and /agent/chat."""
     rate_limiter.reset()
+    email = f"ratelimit_{uuid.uuid4().hex[:8]}@example.com"
+    client.post("/api/v1/auth/register", json={"email": email, "password": "Password123!", "full_name": "Rate Limit"})
+    login_ok = client.post("/api/v1/auth/login", json={"email": email, "password": "Password123!"})
+    assert login_ok.status_code == 200
+    auth_headers = {"Authorization": f"Bearer {login_ok.json()['access_token']}"}
+    rate_limiter.reset()
+
     try:
         with patch.dict(os.environ, {"TESTING": "0"}), \
              patch.object(settings, "RATE_LIMIT_ENABLED", True), \
@@ -187,12 +195,14 @@ def test_rate_limiting_auth_and_chat(client):
                 for _ in range(2):
                     chat_ok = client.post(
                         "/api/v1/agent/chat",
+                        headers=auth_headers,
                         json={"query": "/help"},
                     )
                     assert chat_ok.status_code == 200
 
                 blocked_chat = client.post(
                     "/api/v1/agent/chat",
+                    headers=auth_headers,
                     json={"query": "/help"},
                 )
                 assert blocked_chat.status_code == 429

@@ -28,6 +28,7 @@ class UserPreferences(TypedDict, total=False):
     preferred_locations: list[str]
     workplace_type: Optional[str]
     min_salary: Optional[int]
+    min_salary_currency: Optional[Literal["VND", "USD"]]
     preferred_skills: list[str]
     disliked_companies: list[str]
     career_notes: list[str]
@@ -49,6 +50,7 @@ class AgentState(MessagesState):
     missing_fields: Optional[List[str]]
     next: Optional[str]
     is_multi_intent: Optional[bool]
+    pure_search_listing: Optional[bool]
 
     # The write operation that is waiting for user approval (None when idle)
     pending_action: Optional[PendingAction]

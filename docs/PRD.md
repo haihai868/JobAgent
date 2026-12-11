@@ -19,7 +19,7 @@
 
 **JobAgent** là nền tảng web hiện đại kết hợp hệ thống **`Chatbot AI`** đa tác tử (Multi-Agent) giúp người tìm việc quản lý đa phiên bản CV, duy trì một hồ sơ năng lực chuẩn hóa (`CandidateProfile`), tìm kiếm việc làm theo ngữ nghĩa kỹ năng, đánh giá mức độ phù hợp kèm bằng chứng thực tế, xác định khoảng cách kỹ năng cùng lộ trình học bắc cầu, so sánh đánh đổi giữa nhiều vị trí và tạo bản thảo CV chuẩn hệ thống lọc hồ sơ (ATS).
 
-Hệ thống kết hợp giữa **ứng dụng Web React 19 SaaS** (gồm màn hình Tổng quan 2 chế độ trước/sau đăng nhập, thanh công cụ thông báo toàn cục, bộ tìm kiếm việc làm, danh sách việc làm đã lưu & bảng so sánh, kho lưu trữ đa phiên bản CV, trình chỉnh sửa hồ sơ và ngăn `Chatbot AI` tích hợp) với **Backend FastAPI + LangGraph Multi-Agent Orchestrator**, hỗ trợ cả phiên đăng nhập có bộ nhớ dài hạn lẫn chế độ khách (`Guest Stateless`) tiết kiệm tài nguyên.
+Hệ thống kết hợp giữa **ứng dụng Web React 19 SaaS** (gồm màn hình Tổng quan 2 chế độ trước/sau đăng nhập, thanh công cụ thông báo toàn cục, bộ tìm kiếm việc làm, danh sách việc làm đã lưu & bảng so sánh, kho lưu trữ đa phiên bản CV, trình chỉnh sửa hồ sơ và ngăn `Chatbot AI` tích hợp) với **Backend FastAPI + LangGraph Multi-Agent Orchestrator**, hỗ trợ bộ nhớ 3 tầng cho người dùng đã xác thực (`graph` có checkpointer và `PersistentLongTermStore`, đồng thời giữ `stateless_graph` khi gọi API không truyền `thread_id`). Khách chưa đăng nhập vẫn duyệt được trang Tổng quan và kho việc làm công khai, còn toàn bộ API `Chatbot AI` yêu cầu đăng nhập (`HTTP 401`).
 
 ---
 
@@ -67,7 +67,7 @@ Hệ thống chủ đích **không** triển khai các tính năng sau để gi�
 * **Không tự động nộp đơn ứng tuyển (No Auto-Apply Bot):** Hệ thống chỉ chuẩn bị hồ sơ, phân tích mức độ phù hợp và cung cấp liên kết gốc để người dùng tự quyết định nộp đơn, tránh spam nhà tuyển dụng.
 * **Không trực tiếp gửi email hay nhắn tin tự động tới nhà tuyển dụng:** Mọi bản nháp Cover Letter hay tin nhắn tiếp cận chỉ dừng ở bước tạo nội dung để người dùng kiểm duyệt và tự gửi.
 * **Không xây dựng cổng tuyển dụng hai chiều cho nhà tuyển dụng (No Recruiter / Employer Portal).**
-* **Không lưu trữ lịch sử hội thoại hay bộ nhớ dài hạn cho khách chưa đăng nhập (`Guest Isolation`):** Truy vấn không xác thực hoặc không truyền `thread_id` chạy trên `stateless_graph`, không ghi checkpoint rác và không truy xuất bộ nhớ dài hạn.
+* **Không mở `Chatbot AI` ẩn danh cho khách chưa đăng nhập (`Guest Chatbot Auth Gate`):** Khách chưa đăng nhập chỉ duyệt trang khám phá & kho việc làm công khai; mọi endpoint `/api/v1/agent/*` của `Chatbot AI` bắt buộc xác thực JWT (`HTTP 401`) để chống lạm dụng quota LLM, đồng thời giữ `stateless_graph` cho phiên đã đăng nhập khi không truyền `thread_id`.
 * **Không đánh giá công việc dựa trên danh sách "hot tech" cảm tính cố định:** Việc đánh giá phát triển dài hạn dựa trên tập kỹ năng ưu tiên và kỹ năng bắc cầu thực chất (`growth_skills`), tránh thiên vị xu hướng nhất thời.
 * **Không phụ thuộc cứng vào kết nối API kỹ năng bên ngoài ở thời gian thực (Runtime Offline Resilience):** Mọi tác vụ tìm kiếm, chấm điểm Match và Skill Gap hoạt động 100% trên bộ nhớ đệm và cơ sở dữ liệu nội bộ kể cả khi không có internet hoặc API key Lightcast.
 
@@ -86,7 +86,7 @@ Hệ thống chủ đích **không** triển khai các tính năng sau để gi�
 ### 7.1. Xác thực & quản lý tài khoản `[Release 1 — Đã triển khai]`
 * Đăng ký tài khoản bằng email, mật khẩu (băm `bcrypt`) và họ tên.
 * Đăng nhập, cấp/làm mới JWT Token (`/api/v1/auth/register`, `/login`, `/me`).
-* Hỗ trợ trải nghiệm nhanh chế độ Khách (`Guest`) và cơ chế nâng cấp lên tài khoản đăng nhập bảo toàn cô lập dữ liệu.
+* Hỗ trợ xem công khai màn hình Tổng quan & kho việc làm cho khách chưa đăng nhập, kèm cổng xác thực bắt buộc trước khi sử dụng `Chatbot AI` và cơ chế cô lập dữ liệu theo tài khoản.
 
 ### 7.2. Quản lý đa phiên bản CV `[Release 1 — Đã triển khai]`
 * Tải lên nhiều tệp CV (`.pdf`, `.docx`, giới hạn $\le 10\text{MB}$), lưu trữ cô lập theo thư mục riêng của từng người dùng.
@@ -137,7 +137,7 @@ Hệ thống chủ đích **không** triển khai các tính năng sau để gi�
   * Tối ưu chi phí & độ trễ: **Tier-0 Regex/Slash Command Pre-Router** (`/search`, `/match`, `/gap`, `/compare`, `/cv`, `/profile`, `/saved`, `/memory`, `/clear`, `/help`), **Direct Worker-to-Responder Fast Edge** khi `is_multi_intent = False`, **Compact Tool Payload Projection** (tối đa 5 job, snippet $\le 150$ ký tự), và **Multi-Provider LLM Abstraction** (`gemini`, `openai`, `openrouter`, `anthropic`, `groq`, `mistral`, `mock`).
 * **An toàn can thiệp con người (HITL Safety — Đã triển khai):**
   * Mọi thao tác làm thay đổi dữ liệu DB trong hội thoại (`save_job`, `unsave_job`, `update_user_profile_by_id`) bắt buộc phải dừng tại `interrupt()` trong `write_db_agent` để hiển thị thẻ xác nhận, chỉ thực thi khi người dùng phê duyệt qua `POST /api/v1/agent/resume`.
-* **Bộ nhớ 3 tầng & cô lập Guest (Đã triển khai):** Phân tách `graph` có Checkpointer SQLite (khi đăng nhập và có `thread_id`) và `stateless_graph` (khi Guest hoặc `thread_id = None`); tự động trích xuất sở thích vào `PersistentLongTermStore` cho người dùng đã xác thực.
+* **Bộ nhớ 3 tầng & cô lập tài khoản (Đã triển khai):** Bắt buộc đăng nhập JWT cho toàn bộ `Chatbot AI`; phân tách `graph` có Checkpointer SQLite (khi có `thread_id`) và `stateless_graph` (khi gọi API không truyền `thread_id`); tự động trích xuất sở thích vào `PersistentLongTermStore` theo từng `user_id`.
 * **Nâng cấp ưu tiên (`IMP-15B`, `IMP-23..26` — Release 1.5):**
   * `Smart Job Resolver`: Giải mã tham chiếu công việc theo 4 chế độ (công việc đang mở `active_job_id`, số thứ tự `#1..#5` trong phiên chat, tên công ty/vị trí gần đúng và danh sách chọn nhanh fallback).
   * `Artifact Passthrough` qua `graph.invoke`, LTM Cache TTL 60 giây, tóm tắt hội thoại bất đồng bộ và SSE Streaming `/agent/chat/stream`.
@@ -166,7 +166,7 @@ Chi tiết tại [spec-admin-portal-and-rbac.md](file:///d:/JobAgent/docs/specs/
 Người dùng truy cập JobAgent
   │
   ├── 1. Màn hình Tổng quan (Mặc định)
-  │       ├── [Chưa đăng nhập] Tìm việc nhanh, xem quy trình 3 bước & việc làm nổi bật (Guest Stateless)
+  │       ├── [Chưa đăng nhập] Tìm việc nhanh, xem quy trình 3 bước & việc làm nổi bật (Chatbot AI yêu cầu đăng nhập)
   │       └── [Đã đăng nhập] Xem 4 KPI cá nhân, việc làm gợi ý sát hồ sơ & checklist sẵn sàng
   │
   ├── 2. Đăng nhập / Đăng ký (JWT Auth)
@@ -202,8 +202,8 @@ Người dùng truy cập JobAgent
 * **Rule 1 — Tính độc lập giữa CV và Profile:** CV là tài liệu lưu trữ; `CandidateProfile` là thực thể dữ liệu độc lập thuộc sở hữu của User, không có khóa ngoại ràng buộc với bảng `CV`. Việc xóa bất kỳ CV nào tuyệt đối không làm mất hay ảnh hưởng đến Profile.
 * **Rule 2 — Quyền kiểm soát cập nhật dữ liệu (UI & HITL Safety):** Khi upload CV, người dùng tự quyết định có đồng bộ sang Profile hay không. Trong hội thoại `Chatbot AI`, mọi thao tác làm thay đổi dữ liệu cá nhân (`save_job`, `unsave_job`, `update_user_profile_by_id`) **bắt buộc** phải dừng lại xin xác nhận (`interrupt()`) của người dùng trước khi thực thi vào database.
 * **Rule 3 — Giới hạn 1 Profile mỗi tài khoản:** Mỗi người dùng sở hữu duy nhất 1 `CandidateProfile` chuẩn hóa.
-* **Rule 4 — Bảo mật & cô lập dữ liệu và bộ nhớ AI:** Mỗi tài khoản chỉ đọc/ghi dữ liệu của chính mình theo `user_id`. Khách chưa đăng nhập (Guest) tuyệt đối không truy cập hoặc ghi vào bộ nhớ dài hạn.
-* **Rule 5 — Tiết kiệm tài nguyên cho truy vấn không phiên (`thread_id = None`):** Khi API chat không truyền `thread_id`, hệ thống chạy `stateless_graph` và không ghi checkpoint rác vào SQLite.
+* **Rule 4 — Bảo mật & cô lập dữ liệu và bộ nhớ AI:** Mỗi tài khoản chỉ đọc/ghi dữ liệu và bộ nhớ AI của chính mình theo `user_id`. Khách chưa đăng nhập bị chặn `HTTP 401` tại mọi endpoint `Chatbot AI`.
+* **Rule 5 — Tiết kiệm tài nguyên cho truy vấn không phiên (`thread_id = None`):** Khi người dùng đã xác thực gọi API chat không truyền `thread_id`, hệ thống chạy `stateless_graph`, không ghi checkpoint rác vào SQLite và bảo vệ nhánh `clarify` không bị kẹt `interrupt()`.
 * **Rule 6 — Minh bạch nguồn việc làm:** Mọi bản ghi việc làm phải bảo toàn nguồn gốc và liên kết đến tin tuyển dụng ban đầu.
 * **Rule 7 — Chuẩn hóa Open Taxonomy & hoạt động độc lập offline-first:** Kỹ năng và chức danh trong Profile và Job được chuẩn hóa theo bộ danh mục mở từ bộ nhớ đệm RAM nội bộ; mọi tác vụ tìm kiếm, Match Score và Skill Gap không được phụ thuộc sống còn vào kết nối mạng tới Lightcast API hay LLM bên ngoài.
 * **Rule 8 — Bảo mật quản trị & quyền riêng tư (Admin RBAC & Privacy):** Admin không được tự khóa hoặc tự hạ quyền chính mình, luôn duy trì tối thiểu 1 Admin hoạt động, chỉ tiếp cận metadata và log lỗi vận hành (không đọc tự do CV/hội thoại riêng tư), và mọi thao tác thay đổi phải ghi nhận vào `audit_logs`.
@@ -260,5 +260,5 @@ Người dùng truy cập JobAgent
 | **Saved Jobs & Pipeline** | Lưu, hủy lưu, chặn trùng, ghi chú cá nhân | — | Kanban Pipeline 5 trạng thái (`IMP-28`) | Nộp đơn tự động (Auto-Apply Bot) |
 | **Thông báo** | `CV_PARSED`, API CRUD, Chuông Popover toàn cục cố định đầu trang | — | Cảnh báo việc làm phù hợp (`JOB_ALERT`), Broadcast `SYSTEM` | Gửi SMS/Push ngoài Web |
 | **Phân tích năng lực & Tạo CV** | `IMP-14B` (Match + Evidence Map, Deep Skill Gap + Bridge + Capstone, Compare `growth_skills`, LLM Structured Output + Fallback); Bản thảo CV Markdown (`AG-17`) | **True ATS CV Engine (`IMP-14C`):** Bỏ emoji header, Zero-Fabrication, XYZ/STAR, `ATSComplianceValidator` | Cover Letter & Cold Outreach (`IMP-29`), Ablation Study (`IMP-33`) | Tự bịa kinh nghiệm/kỹ năng ứng viên không có |
-| **Chatbot AI (LangGraph)** | Supervisor + 5 nút (`job_search`, `analysis`, `write_db_agent`, `clarify`, `responder`), Direct Edge, Compact Payload, HITL `interrupt()`, 3-Tier Memory, Guest isolation | **Smart Job Resolver (`IMP-15B`)**, Artifact Passthrough, LTM Cache 60s, Async Summary, SSE Streaming (`IMP-23..26`) | Mock Interview (`IMP-30`), Salary Advisor (`IMP-31`), AI Telemetry (`IMP-39`) | Tự động ghi DB bỏ qua xác nhận người dùng; lưu memory cho Guest |
+| **Chatbot AI (LangGraph)** | Supervisor + 5 nút (`job_search`, `analysis`, `write_db_agent`, `clarify`, `responder`), Direct Edge, Compact Payload, HITL `interrupt()`, 3-Tier Memory, Auth Gate 401 | **Smart Job Resolver (`IMP-15B`)**, Artifact Passthrough, LTM Cache 60s, Async Summary, SSE Streaming (`IMP-23..26`) | Mock Interview (`IMP-30`), Salary Advisor (`IMP-31`), AI Telemetry (`IMP-39`) | Tự động ghi DB bỏ qua xác nhận người dùng; mở chat ẩn danh không cần đăng nhập |
 | **Giao diện Web (Frontend)** | React 19 UI (Light/Dark, `#2E51A2` + Emerald/Amber/Teal), Tổng quan 2 chế độ (Guest/User), Global Top Bar, Chatbot AI Drawer `/` & `@job` | UI hiển thị cảnh báo từ khóa thiếu & báo cáo điểm ATS (`IMP-14C`), luồng streaming SSE (`IMP-26`) | Bảng Kanban UI, Giao diện Mock Interview, Admin Portal `/admin/*` (`IMP-41`) | Ứng dụng di động Native (iOS/Android) |

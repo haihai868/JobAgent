@@ -5,6 +5,7 @@ import {
   HelpCircle,
   History,
   Layers,
+  Lock,
   MapPin,
   MessageSquare,
   Plus,
@@ -14,6 +15,7 @@ import {
   Search,
   Send,
   SlidersHorizontal,
+  Square,
   ThumbsDown,
   ThumbsUp,
   Trash2,
@@ -49,6 +51,9 @@ export interface ChatMessageItem {
   hitlState?: 'confirmed' | 'cancelled';
   feedbackRating?: 'UP' | 'DOWN';
   feedbackComment?: string;
+  isStreaming?: boolean;
+  streamStatus?: string | null;
+  stoppedByUser?: boolean;
 }
 
 interface ChatbotDrawerProps {
@@ -71,6 +76,7 @@ interface ChatbotDrawerProps {
   onRefreshThreads: () => void;
   onResetThread: () => void;
   onSendQuery: (query: string) => Promise<void>;
+  onStopStream?: () => void;
   onActionCompleted: () => void;
   onOpenJobDetail: (jobId: string) => void;
   onRequireAuth: () => void;
@@ -135,6 +141,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
   onRefreshThreads,
   onResetThread,
   onSendQuery,
+  onStopStream,
   onActionCompleted,
   onOpenJobDetail,
   onRequireAuth,
@@ -426,18 +433,20 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
             <span>Chatbot AI</span>
           </div>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => {
-                onResetThread();
-                onChangeDrawerView('chat');
-              }}
-              title="Bắt đầu đoạn hội thoại mới"
-            >
-              <RotateCcw size={12} />
-              Hội thoại mới
-            </button>
+            {isAuthenticated && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  onResetThread();
+                  onChangeDrawerView('chat');
+                }}
+                title="Bắt đầu đoạn hội thoại mới"
+              >
+                <RotateCcw size={12} />
+                Hội thoại mới
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-ghost btn-sm"
@@ -450,61 +459,83 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
           </div>
         </div>
 
-        <nav className="chat-box-tabs" aria-label="Chuyển trang trong Chatbot AI">
-          <button
-            type="button"
-            className={`chat-box-tab ${drawerView === 'chat' ? 'active' : ''}`}
-            onClick={() => onChangeDrawerView('chat')}
-          >
-            <MessageSquare size={12} />
-            <span>Trò chuyện</span>
-          </button>
+        {isAuthenticated && (
+          <>
+            <nav className="chat-box-tabs" aria-label="Chuyển trang trong Chatbot AI">
+              <button
+                type="button"
+                className={`chat-box-tab ${drawerView === 'chat' ? 'active' : ''}`}
+                onClick={() => onChangeDrawerView('chat')}
+              >
+                <MessageSquare size={12} />
+                <span>Trò chuyện</span>
+              </button>
 
-          <button
-            type="button"
-            className={`chat-box-tab ${drawerView === 'context' ? 'active' : ''}`}
-            onClick={() => onChangeDrawerView('context')}
-          >
-            <Layers size={12} />
-            <span>Ngữ cảnh{chatContextJobs.length > 0 ? ` (${chatContextJobs.length})` : ''}</span>
-          </button>
+              <button
+                type="button"
+                className={`chat-box-tab ${drawerView === 'context' ? 'active' : ''}`}
+                onClick={() => onChangeDrawerView('context')}
+              >
+                <Layers size={12} />
+                <span>Ngữ cảnh{chatContextJobs.length > 0 ? ` (${chatContextJobs.length})` : ''}</span>
+              </button>
 
-          <button
-            type="button"
-            className={`chat-box-tab ${drawerView === 'history' ? 'active' : ''}`}
-            onClick={() => onChangeDrawerView('history')}
-          >
-            <History size={12} />
-            <span>Lịch sử{isAuthenticated && threads.length > 0 ? ` (${threads.length})` : ''}</span>
-          </button>
+              <button
+                type="button"
+                className={`chat-box-tab ${drawerView === 'history' ? 'active' : ''}`}
+                onClick={() => onChangeDrawerView('history')}
+              >
+                <History size={12} />
+                <span>Lịch sử{threads.length > 0 ? ` (${threads.length})` : ''}</span>
+              </button>
 
-          <button
-            type="button"
-            className={`chat-box-tab ${drawerView === 'memory' ? 'active' : ''}`}
-            onClick={() => onChangeDrawerView('memory')}
-          >
-            <SlidersHorizontal size={12} />
-            <span>Ghi nhớ</span>
-          </button>
-        </nav>
+              <button
+                type="button"
+                className={`chat-box-tab ${drawerView === 'memory' ? 'active' : ''}`}
+                onClick={() => onChangeDrawerView('memory')}
+              >
+                <SlidersHorizontal size={12} />
+                <span>Ghi nhớ</span>
+              </button>
+            </nav>
 
-        {drawerView === 'chat' && activeJob && (
-          <div className="active-job-banner">
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              Đang xem trên trang: #{activeJob.index} {activeJob.job.title} — {activeJob.job.company}
-            </span>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={onClearActiveJob}
-              style={{ height: 22, padding: '0 4px', color: 'var(--color-brand-text)' }}
-              aria-label="Bỏ chọn công việc đang xem"
-            >
-              <X size={13} />
-            </button>
-          </div>
+            {drawerView === 'chat' && activeJob && (
+              <div className="active-job-banner">
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  Đang xem trên trang: #{activeJob.index} {activeJob.job.title} — {activeJob.job.company}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={onClearActiveJob}
+                  style={{ height: 22, padding: '0 4px', color: 'var(--color-brand-text)' }}
+                  aria-label="Bỏ chọn công việc đang xem"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            )}
+          </>
         )}
       </div>
+
+      {!isAuthenticated ? (
+        <div className="chat-drawer-subpage">
+          <div className="chat-box-card" style={{ alignItems: 'flex-start', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, fontWeight: 600, color: 'var(--color-text-primary)' }}>
+              <Lock size={15} style={{ color: 'var(--color-brand-text)' }} />
+              <span>Đăng nhập để sử dụng Chatbot AI</span>
+            </div>
+            <p style={{ margin: 0, fontSize: 12.5, color: 'var(--color-text-secondary)', lineHeight: 1.55 }}>
+              Chatbot AI hỗ trợ tìm việc theo hồ sơ, chấm điểm độ phù hợp, phân tích khoảng cách kỹ năng, lưu việc làm và tạo bản thảo CV chuẩn ATS. Vui lòng đăng nhập để bắt đầu trò chuyện.
+            </p>
+            <button type="button" className="btn btn-primary btn-sm" onClick={onRequireAuth}>
+              Đăng nhập ngay
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
 
       {drawerView === 'context' && (
         <div className="chat-drawer-subpage">
@@ -927,8 +958,17 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
                 </div>
               ) : (
                 <div key={m.id} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {m.isStreaming && !m.content && !m.response && m.streamStatus && (
+                    <div className="chat-status-line" role="status" aria-live="polite">
+                      <span className="chat-status-spinner" aria-hidden="true" />
+                      <span>{m.streamStatus}</span>
+                    </div>
+                  )}
                   {m.content && (
                     <div className="chat-bubble-ai">{m.content.replace(/\*\*/g, '')}</div>
+                  )}
+                  {m.stoppedByUser && (
+                    <div className="chat-stopped-note">Đã dừng tạo phản hồi</div>
                   )}
                   {m.response?.fit_analysis && <FitAnalysisCard data={m.response.fit_analysis} />}
                   {m.response?.skill_gap_analysis && (
@@ -970,7 +1010,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
                       }}
                     />
                   )}
-                  {m.response?.log_id && (
+                  {m.response?.log_id && !m.stoppedByUser && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: -2 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         <button
@@ -1067,9 +1107,10 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
               ),
             )}
 
-            {isSending && (
-              <div className="chat-bubble-ai" style={{ color: 'var(--color-text-muted)' }}>
-                Đang xử lý yêu cầu...
+            {isSending && !messages.some((m) => m.isStreaming) && (
+              <div className="chat-status-line" role="status" aria-live="polite">
+                <span className="chat-status-spinner" aria-hidden="true" />
+                <span>Đang xử lý yêu cầu...</span>
               </div>
             )}
             <div ref={endRef} />
@@ -1106,17 +1147,33 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
                 onChange={(e) => setInput(e.target.value)}
                 disabled={isSending}
               />
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={isSending || !input.trim()}
-                style={{ padding: '0 14px' }}
-              >
-                <Send size={14} />
-                Gửi
-              </button>
+              {isSending && onStopStream ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={onStopStream}
+                  aria-label="Dừng tạo phản hồi"
+                  title="Dừng tạo phản hồi"
+                  style={{ padding: '0 14px' }}
+                >
+                  <Square size={13} />
+                  Dừng
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={isSending || !input.trim()}
+                  style={{ padding: '0 14px' }}
+                >
+                  <Send size={14} />
+                  Gửi
+                </button>
+              )}
             </form>
           </div>
+        </>
+      )}
         </>
       )}
     </aside>

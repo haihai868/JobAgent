@@ -3,6 +3,7 @@ import re
 from typing import List, Dict, Any, Optional, Set
 from sqlalchemy.orm import Session
 from app.core.exceptions import BadRequestError, NotFoundError
+from app.core.stream_progress import emit_stream_status, stream_progress_context
 
 from app.models.job import Job
 from app.models.profile import CandidateProfile
@@ -539,6 +540,7 @@ class AnalysisService:
         if not job:
             raise NotFoundError(f"Job with ID '{job_id}' not found.")
 
+        emit_stream_status("scoring_match", "Đang tính điểm phù hợp...")
         TaxonomyService.ensure_initialized(db)
         profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == user_id).first()
         user_skill_dtos = TaxonomyService.build_user_skill_dtos(
@@ -714,6 +716,7 @@ class AnalysisService:
             f"Kinh nghiệm thật trong hồ sơ: {profile.experiences if profile else []}\n"
             f"Evidence baseline: {[e.model_dump() for e in evidence_mappings]}"
         )
+        emit_stream_status("enriching_analysis", "Đang tổng hợp phân tích và khuyến nghị chi tiết...")
         enriched = cls._enrich_with_llm(StructuredMatchInsight, sys_prompt, user_prompt, llm_provider=llm_provider)
         if enriched is not None:
             if getattr(enriched, "strengths", None):
@@ -793,7 +796,9 @@ class AnalysisService:
         AG-13: Deep-dive Skill Gap Analysis with Personalized Bridge Learning Path & Capstone Idea.
         Categorizes missing skills into Critical, Important, and Nice-to-have gaps with concrete bridge strategies.
         """
-        match_data = cls.analyze_match(db, user_id, job_id, llm_provider=None)
+        emit_stream_status("analyzing_gap", "Đang rà soát lỗ hổng kỹ năng...")
+        with stream_progress_context(None):
+            match_data = cls.analyze_match(db, user_id, job_id, llm_provider=None)
         job = db.query(Job).filter(Job.id == job_id).first()
         profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == user_id).first()
         TaxonomyService.ensure_initialized(db)
@@ -939,6 +944,7 @@ class AnalysisService:
             f"Danh sách khoảng cách kỹ năng: {all_gaps_summary}\n"
             f"Ý tưởng Capstone nền tảng: {capstone_project_idea}"
         )
+        emit_stream_status("enriching_analysis", "Đang tổng hợp phân tích và khuyến nghị chi tiết...")
         enriched = cls._enrich_with_llm(StructuredSkillGapInsight, sys_prompt, user_prompt, llm_provider=llm_provider)
         if enriched is not None:
             bridge_map = {
@@ -1006,6 +1012,7 @@ class AnalysisService:
         if len(unique_job_ids) > 5:
             raise BadRequestError("Hệ thống chỉ hỗ trợ so sánh tối đa 5 công việc cùng lúc.")
 
+        emit_stream_status("comparing_jobs", "Đang so sánh các cơ hội việc làm...")
         TaxonomyService.ensure_initialized(db)
         profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == user_id).first()
         user_skills_raw = cls._get_raw_profile_skills(profile)
@@ -1021,7 +1028,8 @@ class AnalysisService:
             job = db.query(Job).filter(Job.id == jid).first()
             if not job:
                 continue
-            match_res = cls.analyze_match(db, user_id, jid, llm_provider=None)
+            with stream_progress_context(None):
+                match_res = cls.analyze_match(db, user_id, jid, llm_provider=None)
             growth_skills = cls._compute_growth_skills(job, user_skill_dtos, user_skills_raw, db=db)
 
             req_set = set(job.required_skills or [])
@@ -1089,6 +1097,7 @@ class AnalysisService:
             f"Best Long-Term Growth (cố định): {tradeoff_analysis.best_long_term_growth_title}\n"
             f"Kỹ năng ứng viên: {user_skills_raw}"
         )
+        emit_stream_status("enriching_analysis", "Đang tổng hợp phân tích và khuyến nghị chi tiết...")
         enriched = cls._enrich_with_llm(StructuredComparisonInsight, sys_prompt, user_prompt, llm_provider=llm_provider)
         if enriched is not None:
             if getattr(enriched, "best_immediate_fit_reason", None):

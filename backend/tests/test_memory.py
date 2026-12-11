@@ -120,27 +120,28 @@ def test_build_memory_context_messages():
     assert dialogue_in_context[-1].content == "User turn 4 (latest)"
 
 
-def test_supervisor_clears_summary_on_reset():
-    """Verify /clear or /reset slash command resets session_summary in state."""
-    state: AgentState = {
-        "messages": [HumanMessage(content="/clear")],
-        "user_query": "/clear",
-        "user_id": "test_user",
-        "final_answer": None,
-        "search_ctx": {"criteria": {"skills": ["Python"]}, "result_job_ids": ["1"], "source": "user"},
-        "hops": 0,
-        "error": None,
-        "missing_fields": None,
-        "next": None,
-        "pending_action": None,
-        "hitl_confirmed": None,
-        "session_summary": "- Người dùng tìm việc Python trước đó",
-    }
+def test_slash_clear_resets_session_summary_and_search_ctx(db_session):
+    """Verify /clear via AgentChatService._handle_slash_or_mock_turn resets session_summary and search_ctx."""
+    from unittest.mock import MagicMock
+    from app.services.agent_chat_service import AgentChatService
 
-    cmd = supervisor(state)
-    assert cmd.goto == "responder"
-    assert cmd.update.get("session_summary") is None
-    assert cmd.update.get("search_ctx") == {"criteria": {}, "result_job_ids": [], "source": "user"}
+    uid = uuid.uuid4()
+    tid = f"th_clear_{uuid.uuid4().hex[:8]}"
+    mock_graph = MagicMock()
+    mock_graph.get_state.return_value = None
+
+    res = AgentChatService._handle_slash_or_mock_turn(
+        db=db_session,
+        user_id=uid,
+        thread_id=tid,
+        query="/clear",
+        graph_runner=mock_graph,
+    )
+    assert "bộ nhớ dài hạn vẫn được bảo toàn" in res.final_answer.lower()
+    assert mock_graph.update_state.call_count == 1
+    updated_vals = mock_graph.update_state.call_args[0][1]
+    assert updated_vals["session_summary"] is None
+    assert updated_vals["search_ctx"] == {"criteria": {}, "result_job_ids": [], "source": "user", "items": []}
 
 
 def test_persistent_long_term_store_disk_sync(tmp_path):
@@ -228,38 +229,39 @@ def test_cross_thread_long_term_memory_injection(tmp_path):
     assert "AI Engineer" in sys_content
 
 
-def test_clear_preserves_long_term_while_clear_all_resets_both():
+def test_clear_preserves_long_term_while_clear_all_resets_both(db_session):
     """Verify /clear keeps Long-Term Memory intact while /clear all wipes both Short-Term and Long-Term."""
-    uid = "user_clear_test"
+    from unittest.mock import MagicMock
+    from app.services.agent_chat_service import AgentChatService
+
+    uid_obj = uuid.uuid4()
+    uid = str(uid_obj)
+    tid = f"th_clear_all_{uuid.uuid4().hex[:8]}"
     save_user_long_term_preferences(uid, {"workplace_type": "Remote", "min_salary": 25000000})
 
+    mock_graph = MagicMock()
+    mock_graph.get_state.return_value = None
+
     # 1. /clear only resets short-term session memory
-    state_clear: AgentState = {
-        "messages": [HumanMessage(content="/clear")],
-        "user_query": "/clear",
-        "user_id": uid,
-        "final_answer": None,
-        "search_ctx": {"criteria": {}, "result_job_ids": [], "source": "user"},
-        "hops": 0,
-        "error": None,
-        "missing_fields": None,
-        "next": None,
-        "pending_action": None,
-        "hitl_confirmed": None,
-        "session_summary": "Tóm tắt phiên ngắn hạn",
-    }
-    cmd_1 = supervisor(state_clear)
-    assert cmd_1.update.get("session_summary") is None
+    AgentChatService._handle_slash_or_mock_turn(
+        db=db_session,
+        user_id=uid_obj,
+        thread_id=tid,
+        query="/clear",
+        graph_runner=mock_graph,
+    )
+    assert mock_graph.update_state.call_args[0][1].get("session_summary") is None
     assert get_user_long_term_preferences(uid).get("workplace_type") == "Remote"
 
     # 2. /clear all wipes both short-term and long-term memory
-    state_clear_all: AgentState = {
-        **state_clear,
-        "messages": [HumanMessage(content="/clear all")],
-        "user_query": "/clear all",
-    }
-    cmd_2 = supervisor(state_clear_all)
-    assert cmd_2.update.get("session_summary") is None
+    AgentChatService._handle_slash_or_mock_turn(
+        db=db_session,
+        user_id=uid_obj,
+        thread_id=tid,
+        query="/clear all",
+        graph_runner=mock_graph,
+    )
+    assert mock_graph.update_state.call_args[0][1].get("session_summary") is None
     assert get_user_long_term_preferences(uid) == {}
 
 
@@ -294,13 +296,11 @@ def test_agent_memory_api_endpoints(client):
     assert data["long_term"]["preferences"]["min_salary"] == 35000000
     assert data["short_term"]["window_size"] == 6
 
-    # 3. Get memory state for unauthenticated Guest -> Long-term memory is empty
+    # 3. Unauthenticated Guest cannot access memory or update preferences
     guest_res = client.get("/api/v1/agent/memory")
-    assert guest_res.status_code == 200
-    guest_data = guest_res.json()
-    assert guest_data["user_id"] is None
-    assert guest_data["long_term"]["preferences"] == {}
-    assert guest_data["long_term"]["episodic_events"] == []
+    assert guest_res.status_code == 401
+    guest_post = client.post("/api/v1/agent/memory/preferences", json={"workplace_type": "Remote"})
+    assert guest_post.status_code == 401
 
     # 4. Clear memory (Authenticated)
     del_res = client.delete("/api/v1/agent/memory?scope=long_term", headers=auth_headers)
@@ -460,6 +460,36 @@ def test_implicit_preference_extraction_remote_only_quan_tam(tmp_path):
         "user_qt_2", "Tôi quan tâm công việc số 1", store=store
     )
     assert prefs_2 == {}
+
+
+def test_ltm_block_separates_preferred_skills_under_work_preferences(tmp_path, monkeypatch):
+    """Verify explicit LTM preferred_skills remain visible under Sở thích làm việc even with 12+ profile skills."""
+    from agent import memory as mem_mod
+
+    db_file = str(tmp_path / "test_ltm_split.sqlite")
+    store = PersistentLongTermStore(db_path=db_file)
+    uid = "user_split_1"
+    save_user_long_term_preferences(
+        uid,
+        {"workplace_type": "Remote", "preferred_skills": ["PostgreSQL"]},
+        store=store,
+    )
+
+    profile_12 = [f"Skill_{i}" for i in range(1, 13)]
+    monkeypatch.setattr(
+        mem_mod,
+        "_fetch_domain_profile_and_saved_summary",
+        lambda _uid: {"profile_roles": ["Software Engineer"], "profile_skills": profile_12},
+    )
+
+    block = build_long_term_memory_block(uid, store=store)
+    assert "- Kỹ năng cốt lõi (Hồ sơ):" in block
+    pref_line = next(
+        (line for line in block.splitlines() if line.startswith("- Sở thích làm việc:")),
+        "",
+    )
+    assert "Hình thức: Remote" in pref_line
+    assert "Kỹ năng ưu tiên: PostgreSQL" in pref_line
 
 
 

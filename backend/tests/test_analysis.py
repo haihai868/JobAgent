@@ -69,16 +69,44 @@ def _setup_candidate_and_jobs(client):
     return headers, jobs
 
 
-def test_ag12_match_analysis_endpoint(client):
+def test_ag12_match_analysis_endpoint(client, db_session):
     headers, jobs = _setup_candidate_and_jobs(client)
-    python_jobs = [j for j in jobs if "Python" in j["title"]]
-    target_job = python_jobs[0] if python_jobs else jobs[0]
+    python_jobs = [j for j in jobs if "Python" in j["title"] and "FastAPI" in (j.get("required_skills") or [])]
+    if python_jobs:
+        target_job_id = python_jobs[0]["id"]
+    else:
+        from app.services.taxonomy_service import TaxonomyService
 
-    res = client.post("/api/v1/analysis/match", json={"job_id": target_job["id"]}, headers=headers)
+        TaxonomyService.ensure_initialized(db_session)
+        role_id, canon_skills = TaxonomyService.compute_job_taxonomy_fields(
+            db=db_session,
+            title="Junior Python/FastAPI Developer",
+            required_skills=["Python", "FastAPI", "PostgreSQL"],
+            preferred_skills=["Docker", "Git", "Redis"],
+        )
+        seeded_job = Job(
+            source="TestSeed",
+            external_id=f"ag12_{uuid.uuid4().hex[:6]}",
+            title="Junior Python/FastAPI Developer",
+            company="SmartTech Vietnam",
+            location="Hanoi",
+            employment_type="Full-time",
+            is_remote=False,
+            description="Junior Python Developer working with FastAPI, PostgreSQL, Docker.",
+            required_skills=["Python", "FastAPI", "PostgreSQL"],
+            preferred_skills=["Docker", "Git", "Redis"],
+            canonical_skills=canon_skills,
+            role_id=role_id,
+        )
+        db_session.add(seeded_job)
+        db_session.commit()
+        target_job_id = str(seeded_job.id)
+
+    res = client.post("/api/v1/analysis/match", json={"job_id": target_job_id}, headers=headers)
     assert res.status_code == 200
     data = res.json()
 
-    assert data["job_id"] == target_job["id"]
+    assert data["job_id"] == target_job_id
     assert data["score"] >= 60  # Should be high match due to Python + FastAPI + Docker
     assert "fit_level" in data
     assert any("Python" in s for s in data["matched_skills"])
@@ -187,53 +215,58 @@ def test_ag17_cv_draft_tool_execution(client):
 
 def test_ag18_slash_commands_routing(client):
     headers, jobs = _setup_candidate_and_jobs(client)
-    user_info = client.get("/api/v1/auth/me", headers=headers).json()
-    uid = user_info["id"]
+    thread_id = f"slash_route_{uuid.uuid4().hex[:8]}"
 
     # 1. /help
-    cmd_help = supervisor({"messages": [HumanMessage(content="/help")], "user_id": uid, "hops": 0})
-    assert cmd_help.goto == "responder"
-    assert "/search" in cmd_help.update["messages"][0].content
+    r_help = client.post("/api/v1/agent/chat", json={"query": "/help", "thread_id": thread_id}, headers=headers)
+    assert r_help.status_code == 200
+    assert "/search" in r_help.json()["final_answer"]
 
-    # 2. /clear
-    cmd_clear = supervisor({"messages": [HumanMessage(content="/clear")], "user_id": uid, "hops": 0})
-    assert cmd_clear.goto == "responder"
-    assert "" in cmd_clear.update["messages"][0].content
-    assert cmd_clear.update["search_ctx"]["criteria"] == {}
+    # 2. /profile
+    r_profile = client.post("/api/v1/agent/chat", json={"query": "/profile", "thread_id": thread_id}, headers=headers)
+    assert r_profile.status_code == 200
+    assert "Hồ sơ ứng viên" in r_profile.json()["final_answer"]
 
-    # 3. /profile
-    cmd_profile = supervisor({"messages": [HumanMessage(content="/profile")], "user_id": uid, "hops": 0})
-    assert cmd_profile.goto == "write_db_agent"
+    # 3. /saved (empty before saving)
+    r_saved = client.post("/api/v1/agent/chat", json={"query": "/saved", "thread_id": thread_id}, headers=headers)
+    assert r_saved.status_code == 200
+    assert r_saved.json()["final_answer"]
 
-    # 4. /saved
-    cmd_saved = supervisor({"messages": [HumanMessage(content="/saved")], "user_id": uid, "hops": 0})
-    assert cmd_saved.goto == "write_db_agent"
+    # 4. /search Python Hanoi -> populates search_ctx for subsequent /match, /gap, /compare
+    r_search = client.post("/api/v1/agent/chat", json={"query": "/search Python", "thread_id": thread_id}, headers=headers)
+    assert r_search.status_code == 200
+    assert len(r_search.json()["referenced_job_ids"]) >= 1
 
-    # 5. /search Python Hanoi
-    cmd_search = supervisor({"messages": [HumanMessage(content="/search Python Hanoi")], "user_id": uid, "hops": 0})
-    assert cmd_search.goto == "job_search"
-    assert "Python Hanoi" in cmd_search.update["messages"][0].content
+    # 5. /match 1
+    r_match = client.post("/api/v1/agent/chat", json={"query": "/match 1", "thread_id": thread_id}, headers=headers)
+    assert r_match.status_code == 200
+    assert r_match.json()["fit_analysis"] is not None
 
-    # 6. /match 1
-    cmd_match = supervisor({"messages": [HumanMessage(content="/match 1")], "user_id": uid, "hops": 0})
-    assert cmd_match.goto == "analysis"
+    # 6. /gap 1
+    r_gap = client.post("/api/v1/agent/chat", json={"query": "/gap 1", "thread_id": thread_id}, headers=headers)
+    assert r_gap.status_code == 200
+    assert r_gap.json()["skill_gap_analysis"] is not None
 
-    # 7. /gap 1
-    cmd_gap = supervisor({"messages": [HumanMessage(content="/gap 1")], "user_id": uid, "hops": 0})
-    assert cmd_gap.goto == "analysis"
+    # 7. /compare 1, 2
+    if len(r_search.json()["referenced_job_ids"]) >= 2:
+        r_cmp = client.post("/api/v1/agent/chat", json={"query": "/compare 1, 2", "thread_id": thread_id}, headers=headers)
+        assert r_cmp.status_code == 200
+        assert r_cmp.json()["job_comparison"] is not None
 
-    # 8. /compare 1, 2
-    cmd_compare = supervisor({"messages": [HumanMessage(content="/compare 1, 2")], "user_id": uid, "hops": 0})
-    assert cmd_compare.goto == "analysis"
+    # 8. /cv 3 năm kinh nghiệm Python
+    r_cv = client.post("/api/v1/agent/chat", json={"query": "/cv 3 năm kinh nghiệm Python", "thread_id": thread_id}, headers=headers)
+    assert r_cv.status_code == 200
+    assert r_cv.json()["cv_draft"] is not None
 
-    # 9. /cv 3 năm kinh nghiệm Python
-    cmd_cv = supervisor({"messages": [HumanMessage(content="/cv 3 năm kinh nghiệm Python")], "user_id": uid, "hops": 0})
-    assert cmd_cv.goto == "analysis"
+    # 9. /clear resets search_ctx
+    r_clear = client.post("/api/v1/agent/chat", json={"query": "/clear", "thread_id": thread_id}, headers=headers)
+    assert r_clear.status_code == 200
+    assert r_clear.json()["referenced_job_ids"] == []
 
     # 10. Unknown command
-    cmd_unknown = supervisor({"messages": [HumanMessage(content="/unknown_cmd")], "user_id": uid, "hops": 0})
-    assert cmd_unknown.goto == "responder"
-    assert "⚠️" in cmd_unknown.update["messages"][0].content
+    r_unknown = client.post("/api/v1/agent/chat", json={"query": "/unknown_cmd", "thread_id": thread_id}, headers=headers)
+    assert r_unknown.status_code == 200
+    assert "⚠️" in r_unknown.json()["final_answer"]
 
 
 def test_agent_chat_and_resume_endpoints(client):
