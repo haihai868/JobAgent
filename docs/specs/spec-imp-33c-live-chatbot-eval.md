@@ -4,7 +4,7 @@
 - **Hạng mục liên quan:** `IMP-33C` trong [IMPLEMENTATION_PLAN.md](file:///d:/JobAgent/docs/IMPLEMENTATION_PLAN.md), kế thừa [00-test-strategy-overview.md](file:///d:/JobAgent/docs/specs/test_plan/00-test-strategy-overview.md), [01-golden-datasets-and-personas.md](file:///d:/JobAgent/docs/specs/test_plan/01-golden-datasets-and-personas.md), [02-verifiers-and-ragas-spec.md](file:///d:/JobAgent/docs/specs/test_plan/02-verifiers-and-ragas-spec.md)
 - **World Knowledge:** [.agents/skills/jobagent-world/SKILL.md](file:///d:/JobAgent/.agents/skills/jobagent-world/SKILL.md)
 - **Dữ liệu đầu vào:**
-  - [golden_chatbot_eval.json](file:///d:/JobAgent/backend/tests/evals/data/golden_chatbot_eval.json) (`42` ca hội thoại, 7 nhóm A–G)
+  - [golden_chatbot_eval.json](file:///d:/JobAgent/backend/tests/evals/data/golden_chatbot_eval.json) (`53` ca hội thoại sau Phase 3, 7 nhóm A–G)
   - [hf_it_benchmark_snapshot.json](file:///d:/JobAgent/backend/tests/evals/data/hf_it_benchmark_snapshot.json) (`33` HF IT Jobs + `20` HF Resumes + `2` trạng thái hệ thống)
   - [tavily_web_fixture.json](file:///d:/JobAgent/backend/tests/evals/data/tavily_web_fixture.json)
 - **Files mục tiêu (dự kiến triển khai):**
@@ -176,7 +176,6 @@ Sau mỗi lần chạy Full Eval (42 ca), runner tự động sinh báo cáo ki�
    - Chạy `backend\venv\Scripts\python.exe -m pytest backend/tests/ -v` → toàn bộ CI (gồm cả test runner mới) bắt buộc **PASS 100%**.
 2. **Chặng 2 — Chạy Smoke Live (`--smoke`, 7 ca đại diện A–G):**
    - Kiểm tra `9Router` (hoặc Gemini/OpenRouter) hoạt động, `EVAL_JUDGE_*` & `EVAL_EMBEDDING_*` gọi được Ragas không lỗi schema/auth/timeout, xem nhanh `chatbot_eval_report_smoke.md`.
-3. **Chặng 3 — Chạy Full 42 Ca + Audit & Chốt Báo cáo (`IMP-33C DONE`):**
-   - *(Khuyến nghị nếu muốn ngữ cảnh profile/JD giàu nhất: chạy trước 1 lần `build_hf_snapshot.py --mode llm`.)*
-   - Chạy toàn bộ 42 ca (dùng `--resume` nếu gặp `429`), xuất báo cáo đầy đủ + `audit_spotcheck_<run_id>.md`.
-   - Thực hiện rà soát 7 ca spot-check, phân tích nếu có lỗi ở nhánh nào, rồi chốt số liệu thực tế vào [IMPLEMENTATION_PLAN.md](file:///d:/JobAgent/docs/IMPLEMENTATION_PLAN.md) (`IMP-33C -> DONE`).
+3. **Chặng 3 — Chạy Full 53 Ca + Audit & Chốt Báo cáo (`IMP-33C DONE`):**
+   - Đã chạy đủ **53/53 ca** trên run `full_imp33c_p2_v1` (`52/53 PASSED` — `98.1%`, `0` runtime errors; `Routing=0.9867`, `Tool=1.0`, `Search P@5=0.81 / R@5=0.8667`, `HITL=1.0`, `Isolation=1.0`, `Guardrail=1.0`; Ragas `Faithfulness=0.9053`, `ContextPrecision=0.9119`, `ContextRecall=0.9130`, `ResponseRelevancy=0.7455`).
+   - Kết quả chi tiết & spot-check lưu tại [chatbot_eval_report_full_imp33c_p2_v1.md](file:///d:/JobAgent/backend/tests/evals/reports/chatbot_eval_report_full_imp33c_p2_v1.md) và [audit_spotcheck_full_imp33c_p2_v1.md](file:///d:/JobAgent/backend/tests/evals/reports/audit_spotcheck_full_imp33c_p2_v1.md), đã chốt `IMP-33C -> DONE` trong [IMPLEMENTATION_PLAN.md](file:///d:/JobAgent/docs/IMPLEMENTATION_PLAN.md).

@@ -312,7 +312,7 @@ flowchart LR
     P1["Phase 1 (P0): Sửa bug mất dữ liệu, Guest echo, AND/OR search, mâu thuẫn Profile prompt"] --> G1["Gate 1: Pytest full + Smoke 7 ca"]
     G1 --> P2["Phase 2 (P1): Tái thiết kế 5 prompt, bỏ heuristic Write, dọn dead slash, giảm token"]
     P2 --> G2["Gate 2: Pytest full + đo token/ca mới"]
-    G2 --> P3["Phase 3 (P2): Nâng cấp LTM TaxonomyService + Fast-format search + Full 42 ca IMP-33C"]
+    G2 --> P3["Phase 3 (P2): Nâng cấp LTM TaxonomyService + Fast-format search + Full 53 ca IMP-33C (DONE)"]
 ```
 
 - **Phase 1 (P0 — Chống mất dữ liệu, Crash & Lỗi Search cốt lõi) `[ĐÃ TRIỂN KHAI]`:**
@@ -328,8 +328,8 @@ flowchart LR
   3. Rút gọn `search_ctx` truyền cho `job_search_node` (`_format_compact_search_ctx`), tách LTM gọn cho `supervisor` (`build_compact_supervisor_memory_block`), ẩn `user_id` khỏi schema LLM trên 10 tool bằng `InjectedToolArg` + tách `WebJobSearchToolInput`, nới lỏng fallback `role_clause AND skills` và chuẩn hóa `experience_level` trong `JobService`.
   - **Kiểm chứng:** `pytest` offline toàn bộ các module liên quan & bộ test mới `test_p1_agent_refactor.py` pass 100%; sẵn sàng chạy Gate 2 (Smoke/đo token thực tế) hoặc tiếp Phase 3 (P2).
 
-- **Phase 3 (P2 — Nâng cấp LTM Deterministic phạm vi VN, Fast-Format 2 tầng an toàn, Mở rộng Eval & Hoàn thiện `IMP-33C`):**
+- **Phase 3 (P2 — Nâng cấp LTM Deterministic phạm vi VN, Fast-Format 2 tầng an toàn, Mở rộng Eval & Hoàn thiện `IMP-33C`) `[ĐÃ TRIỂN KHAI]`:**
   1. **`[ĐÃ TRIỂN KHAI]` Nâng cấp `memory.py` (0 LLM token, scope địa điểm Việt Nam):** Thay `_SKILL_CATALOG` 17 skill cứng bằng `TaxonomyService` O(1) lookup, hỗ trợ lương `$USD` (`min_salary_currency`), mở rộng địa danh trong Việt Nam (bỏ qua địa điểm nước ngoài ở LTM), và xử lý phủ định/đổi ý sở thích.
   2. **`[ĐÃ TRIỂN KHAI]` Tối ưu `job_search_node` & `search_ctx`:** Bổ sung `salary`/`skills` ngắn gọn vào `_format_compact_search_ctx`; triển khai **Fast-format 2 tầng an toàn (`Route.pure_search_listing=False` default + Runtime Gate 5 điều kiện)** trong `BoundedJobSearchAgent` để chỉ các câu thuần tìm kiếm có `>= 1` kết quả mới bỏ qua LLM lượt 2 (tiết kiệm `~5k–6.5k` tokens/lượt mà không làm mất ý phụ của câu hỏi).
   3. **`[ĐÃ TRIỂN KHAI]` Bổ sung & siết chặt Eval Suite (`golden_chatbot_eval.json`: 42 -> 53 ca):** Lấp toàn bộ 7 khoảng trống từ Mục 6.2 (`CB-SRCH-09..12`, `CB-RESV-09..10`, `CB-FLOW-07`, `CB-HITL-07`, `CB-MEM-06..07`, `CB-ISO-05`), cập nhật `CB-RESV-02` (`#33`) & `CB-MEM-03 t0`, và bổ sung verifier hậu-HITL giữ kỹ năng cũ (`CB-HITL-06`) + LTM negation vào `run_chatbot_eval.py`.
-  4. **`[CHỜ LIVE EVAL]` Chạy trọn bộ `IMP-33C` (53 ca) + Ragas + 15% Human Spot-Check** (chia nhóm theo `--resume` / `combo1` trên 9Router khi sẵn sàng) và chốt báo cáo cố định tại [docs/specs/test_plan/report-imp-33c-chatbot-eval.md](file:///d:/JobAgent/docs/specs/test_plan/report-imp-33c-chatbot-eval.md).
+  4. **`[ĐÃ HOÀN THÀNH]` Chạy trọn bộ `IMP-33C` (53 ca) + Ragas + 15% Human Spot-Check:** Đạt **`52/53 PASSED (98.1%)`** (`0` runtime errors, `Routing=0.9867`, `Tool=1.0`, `HITL=1.0`, `Isolation=1.0`, `Guardrail=1.0`; Ragas `Faithfulness=0.9053`, `ContextPrecision=0.9119`, `ContextRecall=0.9130`, `ResponseRelevancy=0.7455`; duy nhất `CB-MEM-07` lệch route). Chi tiết lưu tại [chatbot_eval_report_full_imp33c_p2_v1.md](file:///d:/JobAgent/backend/tests/evals/reports/chatbot_eval_report_full_imp33c_p2_v1.md).

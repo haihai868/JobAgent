@@ -32,7 +32,7 @@
 | Tầng kiểm thử | Công cụ chính | Vị trí thực thi | Trạng thái hiện tại trong codebase |
 | :--- | :--- | :--- | :--- |
 | **Tầng 1 & 2 (Deterministic CI)** | `pytest`, `TestClient`, Temp SQLite/Storage Sandbox | `backend/tests/` (`conftest.py`, `pytest.ini`) | **`159/159` test cases PASSED (21 files)** |
-| **Tầng 3 (AI & Chatbot Evals)** | `ragas`, `datasets`, `langsmith`, Hard Python Verifiers (`hf_it_benchmark_snapshot.json`) | `backend/tests/evals/` + `.agents/skills/jobagent-world/` | **`50%` (`IMP-33A`, `IMP-33B` DONE; `IMP-33C`, `IMP-33D` TODO)** |
+| **Tầng 3 (AI & Chatbot Evals)** | `ragas`, `datasets`, `langsmith`, Hard Python Verifiers (`hf_it_benchmark_snapshot.json`) | `backend/tests/evals/` + `.agents/skills/jobagent-world/` | **`75%` (`IMP-33A`, `IMP-33B`, `IMP-33C` DONE; `IMP-33D` TODO)** |
 | **Frontend Static & UI Build** | `npm run build` (`tsc` + Vite), `vitest` (dự kiến) | `frontend/` | **`npm run build` PASS** |
 | **Tầng 4 (E2E UI Scenarios)** | `Playwright` / Browser Verification | E2E Staging (`IMP-34`) | Chạy kiểm tra thủ công/browser agent cho Phase 1B |
 

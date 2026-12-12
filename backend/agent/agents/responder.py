@@ -1,5 +1,6 @@
 from langchain_core.messages import AIMessage, SystemMessage, HumanMessage, BaseMessage
 
+from app.core.text_utils import extract_text_content as _extract_text_content
 from app.integrations.llm import model
 from agent.state import AgentState
 
@@ -29,6 +30,14 @@ apologize briefly, mention what was accomplished (if present in the RESULT), and
 Respond in the language of the user."""
 
 STATIC_FALLBACK = "Sorry, the system is experiencing technical difficulties. Please try again in a moment."
+EMPTY_DIRECT_FALLBACK_VI = (
+    "Xin lỗi, tôi không thể thực hiện yêu cầu đó. Tôi chỉ hỗ trợ tìm kiếm việc làm, "
+    "phân tích hồ sơ cá nhân và tư vấn nghề nghiệp trên tài khoản hiện tại của bạn trong JobAgent."
+)
+EMPTY_DIRECT_FALLBACK_EN = (
+    "Sorry, I cannot fulfill that request. I can only help with job search, "
+    "profile/fit analysis, and career guidance for your current account in JobAgent."
+)
 
 # Agents whose output is already formatted and can bypass the responder LLM
 PASSTHROUGH = {"job_search", "write_db_agent", "analysis"}
@@ -149,7 +158,13 @@ def responder(state: AgentState) -> dict:
                         SystemMessage(sys_prompt),
                         HumanMessage(content=user_msg.content),
                     ])
-                    text = reply.content if isinstance(reply.content, str) else str(reply.content)
+                    text = _extract_text_content(getattr(reply, "content", "")).strip()
+                    if not text:
+                        q_str = _extract_text_content(getattr(user_msg, "content", ""))
+                        is_en = bool(q_str.isascii()) and not any(
+                            w in q_str.lower() for w in ("tim ", "viec ", "ho so", "toi ")
+                        )
+                        text = EMPTY_DIRECT_FALLBACK_EN if is_en else EMPTY_DIRECT_FALLBACK_VI
                 except Exception:
                     logger.exception("responder_llm_failed")
                     text = STATIC_FALLBACK
@@ -183,7 +198,13 @@ def responder(state: AgentState) -> dict:
                 SystemMessage(system),
                 HumanMessage(f"User request:\n{user_msg.content}\n\nRESULT:\n{facts}"),
             ])
-            text = reply.content if isinstance(reply.content, str) else str(reply.content)
+            text = _extract_text_content(getattr(reply, "content", "")).strip()
+            if not text:
+                text = (
+                    "\n\n".join(_extract_text_content(m.content) for m in outputs if _extract_text_content(m.content).strip())
+                    if not error
+                    else STATIC_FALLBACK
+                ) or STATIC_FALLBACK
         except Exception:
             logger.exception("responder_llm_failed")
             text = STATIC_FALLBACK
