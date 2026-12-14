@@ -83,9 +83,10 @@ def seed_personas(
     db: Session,
     jobs_by_external_id: Dict[str, Job],
     personas_spec: Optional[Dict[str, Dict[str, Any]]] = None,
+    snapshot_path: Path = HF_SNAPSHOT_PATH,
 ) -> Dict[str, SeededPersona]:
     """Seed all non-guest personas and their CandidateProfiles + SavedJobs into sandbox DB."""
-    spec = personas_spec or load_personas_spec()
+    spec = personas_spec or load_personas_spec(snapshot_path)
     TaxonomyService.ensure_initialized(db)
 
     seeded: Dict[str, SeededPersona] = {}

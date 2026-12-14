@@ -149,7 +149,7 @@ class EvalSandbox:
         db.query(Job).delete()
         db.commit()
 
-    def reset_and_seed(self, db: Any) -> EvalSandboxState:
+    def reset_and_seed(self, db: Any, snapshot_path: Path = HF_SNAPSHOT_PATH) -> EvalSandboxState:
         """Reset mutable DB/memory state and deterministically seed HF IT Jobs + 20 HF Personas + 2 system states."""
         from app.models.job import Job
         from app.services.taxonomy_service import TaxonomyService
@@ -158,7 +158,7 @@ class EvalSandbox:
         self._clear_mutable_state(db)
         TaxonomyService.ensure_initialized(db)
 
-        jobs_spec = load_eval_jobs_spec()
+        jobs_spec = load_eval_jobs_spec(snapshot_path)
         base_time = datetime(2026, 11, 1, 8, 0, 0, tzinfo=timezone.utc)
         jobs: List[Job] = []
         jobs_by_ext: Dict[str, Job] = {}
@@ -197,7 +197,7 @@ class EvalSandbox:
             jobs_by_ext[item["external_id"]] = job_obj
 
         db.commit()
-        personas = seed_personas(db, jobs_by_ext)
+        personas = seed_personas(db, jobs_by_ext, snapshot_path=snapshot_path)
         return EvalSandboxState(
             jobs=jobs,
             jobs_by_external_id=jobs_by_ext,

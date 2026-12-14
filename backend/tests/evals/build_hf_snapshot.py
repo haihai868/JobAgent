@@ -10,6 +10,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import os
@@ -17,6 +18,7 @@ import random
 import re
 import sys
 import tempfile
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -706,28 +708,133 @@ def _build_cv_tailoring_cases(
     return cases
 
 
-def build_snapshot(mode: str = "deterministic", seed: int = 42, output_path: Path = DEFAULT_OUTPUT_PATH) -> Dict[str, Any]:
-    tmp_dir = Path(tempfile.mkdtemp(prefix="hf_snap_"))
-    os.environ["TESTING"] = "1" if mode == "deterministic" else "0"
-    os.environ["DATABASE_URL"] = f"sqlite:///{(tmp_dir / 'snap.db').as_posix()}"
-    os.environ["STORAGE_DIR"] = str(tmp_dir / "storage")
-    os.environ["AGENT_MEMORY_DB_PATH"] = str(tmp_dir / "mem.sqlite")
+def _apply_llm_job_enrichment(
+    db: Any,
+    det_job: Dict[str, Any],
+    llm_model: Any,
+    telemetry_counter: Optional[Any] = None,
+) -> Dict[str, Any]:
+    from app.integrations.search.base import RawWebJobHit
+    from app.services.web_job_parser_service import WebJobExtractionService
 
+    hit = RawWebJobHit(
+        url=det_job["url"],
+        canonical_url=det_job["url"],
+        title=det_job["title"],
+        content=det_job["clean_text"][:1200],
+        raw_content=det_job["clean_text"],
+        source_domain="huggingface.co",
+        source_label=det_job["source"],
+    )
+    snap_before = telemetry_counter.snapshot() if telemetry_counter is not None else None
+    t0 = time.perf_counter()
+    parsed_list = WebJobExtractionService.extract_batch(
+        db,
+        [hit],
+        llm_provider=llm_model,
+        max_items=1,
+        fallback_invalid_as_deterministic=True,
+    )
+    latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    tok_delta = (
+        telemetry_counter.delta_since(snap_before)
+        if telemetry_counter is not None and snap_before is not None
+        else {"calls": 0, "errors": 0, "input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+    )
+
+    updated_fields: Dict[str, Any] = {}
+    if parsed_list:
+        pj = parsed_list[0]
+        updated_fields["title"] = pj.get("title") or det_job["title"]
+        updated_fields["company"] = pj.get("company") or det_job["company"]
+        updated_fields["location"] = pj.get("location") or det_job["location"]
+        updated_fields["is_remote"] = bool(pj.get("is_remote", det_job["is_remote"]))
+        updated_fields["employment_type"] = pj.get("employment_type") or det_job["employment_type"]
+        updated_fields["salary_min"] = (
+            pj.get("salary_min") if pj.get("salary_min") is not None else det_job["salary_min"]
+        )
+        updated_fields["salary_max"] = (
+            pj.get("salary_max") if pj.get("salary_max") is not None else det_job["salary_max"]
+        )
+        updated_fields["salary_currency"] = pj.get("salary_currency") or det_job["salary_currency"]
+        if len(pj.get("required_skills") or []) >= 2:
+            updated_fields["required_skills"] = pj["required_skills"]
+            updated_fields["preferred_skills"] = pj.get("preferred_skills") or []
+        if pj.get("experience_requirements"):
+            updated_fields["experience_requirements"] = pj["experience_requirements"]
+        det_job.update(updated_fields)
+
+    return {"job_fields": updated_fields, "latency_ms": latency_ms, "tokens": tok_delta}
+
+
+def build_snapshot(
+    mode: str = "deterministic",
+    seed: int = 42,
+    output_path: Path = DEFAULT_OUTPUT_PATH,
+    *,
+    only_enrich_test_jobs: bool = False,
+    include_train_calibration: bool = True,
+    llm_provider: Any = None,
+    existing_db: Any = None,
+    base_snapshot_path: Optional[Path] = None,
+    smoke_limit_jobs: Optional[int] = None,
+    smoke_limit_resumes: Optional[int] = None,
+    checkpoint_path: Optional[Path] = None,
+    resume: bool = False,
+    delay_ms: int = 0,
+    telemetry_counter: Optional[Any] = None,
+    cv_records_out: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
     if str(BACKEND_DIR) not in sys.path:
         sys.path.insert(0, str(BACKEND_DIR))
 
-    from app.core.database import Base, SessionLocal, engine
-    import app.models  # noqa: F401
+    owns_db = existing_db is None
+    if owns_db:
+        tmp_dir = Path(tempfile.mkdtemp(prefix="hf_snap_"))
+        os.environ["TESTING"] = "1" if mode == "deterministic" else "0"
+        os.environ["DATABASE_URL"] = f"sqlite:///{(tmp_dir / 'snap.db').as_posix()}"
+        os.environ["STORAGE_DIR"] = str(tmp_dir / "storage")
+        os.environ["AGENT_MEMORY_DB_PATH"] = str(tmp_dir / "mem.sqlite")
+
+        from app.core.database import Base, SessionLocal, engine
+        import app.models  # noqa: F401
+
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+    else:
+        db = existing_db
+
     from app.services.ats_cv_engine import extract_skills_from_text
     from app.services.taxonomy_service import TaxonomyService
 
-    Base.metadata.create_all(bind=engine)
-    db = SessionLocal()
     TaxonomyService.ensure_initialized(db)
 
+    append_jsonl_record = None
+    completed_ckpt: Dict[str, Dict[str, Any]] = {}
+    if checkpoint_path is not None:
+        from tests.evals.benchmark_common import append_jsonl_record as _append_fn, load_completed_records
+
+        append_jsonl_record = _append_fn
+        if resume:
+            completed_ckpt = load_completed_records(checkpoint_path, key_field="record_id")
+
+    is_fallback_extracted_profile = None
+    verify_cv_extraction_on_hf = None
+    if mode == "llm" and (cv_records_out is not None or checkpoint_path is not None):
+        from tests.evals.benchmark_common import is_fallback_extracted_profile as _fallback_fn
+        from tests.evals.verifiers import verify_cv_extraction_on_hf as _verify_cv_fn
+
+        is_fallback_extracted_profile = _fallback_fn
+        verify_cv_extraction_on_hf = _verify_cv_fn
+
     try:
-        selection = _select_hf_data(seed=seed)
-        rng: random.Random = selection["rng"]
+        base_data: Optional[Dict[str, Any]] = None
+        selection: Optional[Dict[str, Any]] = None
+        if base_snapshot_path is not None:
+            with open(base_snapshot_path, "r", encoding="utf-8") as f:
+                base_data = json.load(f)
+        else:
+            selection = _select_hf_data(seed=seed)
 
         jobs: List[Dict[str, Any]] = []
         jobs_by_raw: Dict[str, Dict[str, Any]] = {}
@@ -735,185 +842,299 @@ def build_snapshot(mode: str = "deterministic", seed: int = 42, output_path: Pat
 
         if mode == "llm":
             from app.integrations.llm import get_llm_model
-            from app.integrations.search.base import RawWebJobHit
             from app.services.profile_extraction_service import ProfileExtractionService
-            from app.services.web_job_parser_service import WebJobExtractionService
 
-            llm_model = get_llm_model()
+            llm_model = llm_provider if llm_provider is not None else get_llm_model()
             prof_extractor = ProfileExtractionService(llm_provider=llm_model)
         else:
             llm_model = None
             prof_extractor = None
 
-        all_selected_jds: List[Tuple[str, str]] = [
-            ("test", jd) for jd in selection["test_jds"]
-        ] + [("train", jd) for jd in selection["train_jds"]]
+        if base_data is not None:
+            raw_job_items: List[Dict[str, Any]] = copy.deepcopy(base_data.get("jobs") or [])
+        else:
+            assert selection is not None
+            all_selected_jds: List[Tuple[str, str]] = [
+                ("test", jd) for jd in selection["test_jds"]
+            ] + [("train", jd) for jd in selection["train_jds"]]
+            raw_job_items = []
+            test_counter = 0
+            train_counter = 0
+            for idx, (split_origin, raw_jd) in enumerate(all_selected_jds, start=1):
+                if split_origin == "test":
+                    test_counter += 1
+                    ext_id = f"hf_test_{test_counter:02d}"
+                else:
+                    train_counter += 1
+                    ext_id = f"hf_train_{train_counter:02d}"
+                job_uuid = f"10000000-0000-4000-8000-{idx:012d}"
+                raw_job_items.append(
+                    _deterministic_parse_job(
+                        raw_jd=raw_jd,
+                        split_origin=split_origin,
+                        external_id=ext_id,
+                        job_uuid=job_uuid,
+                        idx=idx,
+                        extract_skills_fn=extract_skills_from_text,
+                    )
+                )
 
-        test_counter = 0
-        train_counter = 0
-        for idx, (split_origin, raw_jd) in enumerate(all_selected_jds, start=1):
-            if split_origin == "test":
-                test_counter += 1
-                ext_id = f"hf_test_{test_counter:02d}"
-            else:
-                train_counter += 1
-                ext_id = f"hf_train_{train_counter:02d}"
-            job_uuid = f"10000000-0000-4000-8000-{idx:012d}"
-
-            det_job = _deterministic_parse_job(
-                raw_jd=raw_jd,
-                split_origin=split_origin,
-                external_id=ext_id,
-                job_uuid=job_uuid,
-                idx=idx,
-                extract_skills_fn=extract_skills_from_text,
+        enriched_jobs_count = 0
+        for det_job in raw_job_items:
+            ext_id = det_job["external_id"]
+            should_enrich_job = (
+                mode == "llm"
+                and llm_model is not None
+                and (not only_enrich_test_jobs or det_job.get("split_origin") == "test")
+                and (smoke_limit_jobs is None or enriched_jobs_count < smoke_limit_jobs)
             )
-
-            if mode == "llm" and llm_model is not None:
-                from app.integrations.search.base import RawWebJobHit
-                from app.services.web_job_parser_service import WebJobExtractionService
-
-                hit = RawWebJobHit(
-                    url=det_job["url"],
-                    canonical_url=det_job["url"],
-                    title=det_job["title"],
-                    content=det_job["clean_text"][:1200],
-                    raw_content=det_job["clean_text"],
-                    source_domain="huggingface.co",
-                    source_label=det_job["source"],
-                )
-                parsed_list = WebJobExtractionService.extract_batch(
-                    db,
-                    [hit],
-                    llm_provider=llm_model,
-                    max_items=1,
-                    fallback_invalid_as_deterministic=True,
-                )
-                if parsed_list:
-                    pj = parsed_list[0]
-                    det_job["title"] = pj.get("title") or det_job["title"]
-                    det_job["company"] = pj.get("company") or det_job["company"]
-                    det_job["location"] = pj.get("location") or det_job["location"]
-                    det_job["is_remote"] = bool(pj.get("is_remote", det_job["is_remote"]))
-                    det_job["employment_type"] = pj.get("employment_type") or det_job["employment_type"]
-                    det_job["salary_min"] = pj.get("salary_min") if pj.get("salary_min") is not None else det_job["salary_min"]
-                    det_job["salary_max"] = pj.get("salary_max") if pj.get("salary_max") is not None else det_job["salary_max"]
-                    det_job["salary_currency"] = pj.get("salary_currency") or det_job["salary_currency"]
-                    if len(pj.get("required_skills") or []) >= 2:
-                        det_job["required_skills"] = pj["required_skills"]
-                        det_job["preferred_skills"] = pj.get("preferred_skills") or []
-                    if pj.get("experience_requirements"):
-                        det_job["experience_requirements"] = pj["experience_requirements"]
+            if should_enrich_job:
+                enriched_jobs_count += 1
+                rec_id = f"job:{ext_id}"
+                if rec_id in completed_ckpt:
+                    det_job.update(completed_ckpt[rec_id].get("job_fields") or {})
+                else:
+                    try:
+                        enrich_info = _apply_llm_job_enrichment(
+                            db=db,
+                            det_job=det_job,
+                            llm_model=llm_model,
+                            telemetry_counter=telemetry_counter,
+                        )
+                        if checkpoint_path is not None and append_jsonl_record is not None:
+                            append_jsonl_record(
+                                checkpoint_path,
+                                {
+                                    "record_id": rec_id,
+                                    "type": "job",
+                                    "external_id": ext_id,
+                                    "job_fields": enrich_info["job_fields"],
+                                    "latency_ms": enrich_info["latency_ms"],
+                                    "tokens": enrich_info["tokens"],
+                                    "error": None,
+                                },
+                            )
+                    except Exception as exc:
+                        if checkpoint_path is not None and append_jsonl_record is not None:
+                            append_jsonl_record(
+                                checkpoint_path,
+                                {
+                                    "record_id": rec_id,
+                                    "type": "job",
+                                    "external_id": ext_id,
+                                    "job_fields": {},
+                                    "error": str(exc),
+                                },
+                            )
+                    if delay_ms > 0:
+                        time.sleep(delay_ms / 1000.0)
 
             jobs.append(det_job)
-            jobs_by_raw[raw_jd] = det_job
+            jobs_by_raw[det_job["raw_text"]] = det_job
             jobs_by_ext[ext_id] = det_job
 
         resumes: List[Dict[str, Any]] = []
-        resumes_by_raw: Dict[str, Dict[str, Any]] = {}
         resumes_by_id: Dict[str, Dict[str, Any]] = {}
 
-        for idx, raw_res in enumerate(selection["selected_resumes"], start=1):
-            persona_id = f"HF_RES_{idx:02d}"
-            user_uuid = f"20000000-0000-4000-8000-{idx:012d}"
-            det_res = _deterministic_parse_resume(
-                raw_resume=raw_res,
-                persona_id=persona_id,
-                user_uuid=user_uuid,
-                idx=idx,
-                extract_skills_fn=extract_skills_from_text,
-                db=db,
-            )
+        if base_data is not None:
+            raw_resume_items: List[Dict[str, Any]] = copy.deepcopy(base_data.get("resumes") or [])
+        else:
+            assert selection is not None
+            raw_resume_items = []
+            for idx, raw_res in enumerate(selection["selected_resumes"], start=1):
+                persona_id = f"HF_RES_{idx:02d}"
+                user_uuid = f"20000000-0000-4000-8000-{idx:012d}"
+                raw_resume_items.append(
+                    _deterministic_parse_resume(
+                        raw_resume=raw_res,
+                        persona_id=persona_id,
+                        user_uuid=user_uuid,
+                        idx=idx,
+                        extract_skills_fn=extract_skills_from_text,
+                        db=db,
+                    )
+                )
 
-            if mode == "llm" and prof_extractor is not None:
-                extracted_prof = prof_extractor.extract(uuid.UUID(user_uuid), det_res["clean_text"], db=db)
-                if extracted_prof.skills:
-                    det_res["profile"] = {
-                        "summary": extracted_prof.summary or det_res["profile"]["summary"],
-                        "target_roles": extracted_prof.target_roles or det_res["profile"]["target_roles"],
-                        "skills": extracted_prof.skills,
-                        "experiences": extracted_prof.experiences or det_res["profile"]["experiences"],
-                        "projects": extracted_prof.projects or [],
-                        "educations": extracted_prof.educations or det_res["profile"]["educations"],
-                        "certifications": extracted_prof.certifications or [],
-                        "languages": extracted_prof.languages or det_res["profile"]["languages"],
-                    }
+        enriched_resumes_count = 0
+        for det_res in raw_resume_items:
+            persona_id = det_res["persona_id"]
+            user_uuid = det_res["user"]["id"]
+            should_enrich_resume = (
+                mode == "llm"
+                and prof_extractor is not None
+                and (smoke_limit_resumes is None or enriched_resumes_count < smoke_limit_resumes)
+            )
+            if should_enrich_resume:
+                enriched_resumes_count += 1
+                rec_id = f"resume:{persona_id}"
+                if rec_id in completed_ckpt:
+                    cached = completed_ckpt[rec_id]
+                    if cached.get("profile") and cached["profile"].get("skills"):
+                        det_res["profile"] = cached["profile"]
+                    if cv_records_out is not None:
+                        cv_records_out.append(cached)
+                else:
+                    snap_before = telemetry_counter.snapshot() if telemetry_counter is not None else None
+                    t0 = time.perf_counter()
+                    run_err: Optional[str] = None
+                    cv_rec: Optional[Dict[str, Any]] = None
+                    try:
+                        extracted_prof = prof_extractor.extract(
+                            uuid.UUID(user_uuid),
+                            det_res["clean_text"],
+                            db=db,
+                            allow_ai_learning=False,
+                        )
+                        latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                        tok_delta = (
+                            telemetry_counter.delta_since(snap_before)
+                            if telemetry_counter is not None and snap_before is not None
+                            else {"calls": 1, "errors": 0, "input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+                        )
+                        if extracted_prof.skills:
+                            det_res["profile"] = {
+                                "summary": extracted_prof.summary or det_res["profile"]["summary"],
+                                "target_roles": extracted_prof.target_roles or det_res["profile"]["target_roles"],
+                                "skills": extracted_prof.skills,
+                                "experiences": extracted_prof.experiences or det_res["profile"]["experiences"],
+                                "projects": extracted_prof.projects or [],
+                                "educations": extracted_prof.educations or det_res["profile"]["educations"],
+                                "certifications": extracted_prof.certifications or [],
+                                "languages": extracted_prof.languages or det_res["profile"]["languages"],
+                            }
+
+                        vr_details: Dict[str, Any] = {}
+                        if verify_cv_extraction_on_hf is not None:
+                            vr = verify_cv_extraction_on_hf(extracted_prof, det_res["raw_text"], db=db)
+                            vr_details = dict(vr.details)
+                        used_fallback = (
+                            is_fallback_extracted_profile(
+                                extracted_prof,
+                                extractor=prof_extractor,
+                                telemetry_errors=int(tok_delta.get("errors", 0)),
+                            )
+                            if is_fallback_extracted_profile is not None
+                            else bool(getattr(prof_extractor, "last_used_fallback", False))
+                        )
+                        cv_rec = {
+                            "record_id": rec_id,
+                            "type": "resume",
+                            "persona_id": persona_id,
+                            "profile": det_res["profile"],
+                            "latency_ms": latency_ms,
+                            "tokens": tok_delta,
+                            "used_fallback": used_fallback,
+                            "last_error": getattr(prof_extractor, "last_error", None),
+                            "schema_valid": bool(vr_details.get("schema_valid", True)),
+                            "grounded_skill_coverage": float(vr_details.get("grounded_skill_coverage", 1.0)),
+                            "non_hallucination_rate": float(vr_details.get("non_hallucination_rate", 1.0)),
+                            "hallucinated_items": list(vr_details.get("hallucinated_items") or []),
+                            "extracted_skills_count": int(vr_details.get("extracted_skills_count", 0)),
+                            "expected_raw_skills_count": int(vr_details.get("expected_raw_skills_count", 0)),
+                            "error": None,
+                        }
+                    except Exception as exc:
+                        latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                        run_err = str(exc)
+                        cv_rec = {
+                            "record_id": rec_id,
+                            "type": "resume",
+                            "persona_id": persona_id,
+                            "latency_ms": latency_ms,
+                            "used_fallback": True,
+                            "last_error": run_err,
+                            "error": run_err,
+                        }
+
+                    if cv_rec is not None:
+                        if cv_records_out is not None:
+                            cv_records_out.append(cv_rec)
+                        if checkpoint_path is not None and append_jsonl_record is not None:
+                            append_jsonl_record(checkpoint_path, cv_rec)
+                    if delay_ms > 0:
+                        time.sleep(delay_ms / 1000.0)
 
             resumes.append(det_res)
-            resumes_by_raw[raw_res] = det_res
             resumes_by_id[persona_id] = det_res
 
-        # Build 60 balanced test_pairs (20 resumes x 3 labels: Good Fit, Potential Fit, No Fit)
-        test_pairs: List[Dict[str, Any]] = []
-        for res_obj in resumes:
-            lbl_map = selection["resume_to_test_rows"][res_obj["raw_text"]]
-            for lbl in ("Good Fit", "Potential Fit", "No Fit"):
-                candidates = sorted(
-                    lbl_map[lbl],
-                    key=lambda r: _stable_hash(r["job_description_text"]),
-                )
-                chosen = candidates[0]
-                job_obj = jobs_by_raw[chosen["job_description_text"]]
-                test_pairs.append(
-                    {
-                        "id": f"HF-PAIR-{len(test_pairs)+1:02d}",
-                        "persona_id": res_obj["persona_id"],
-                        "job_external_id": job_obj["external_id"],
-                        "job_id": job_obj["id"],
-                        "label": lbl,
-                        "label_ordinal": LABEL_TO_ORDINAL[lbl],
-                    }
-                )
+        if base_data is not None:
+            test_pairs: List[Dict[str, Any]] = copy.deepcopy(base_data.get("test_pairs") or [])
+        else:
+            assert selection is not None
+            test_pairs = []
+            for res_obj in resumes:
+                lbl_map = selection["resume_to_test_rows"][res_obj["raw_text"]]
+                for lbl in ("Good Fit", "Potential Fit", "No Fit"):
+                    candidates = sorted(
+                        lbl_map[lbl],
+                        key=lambda r: _stable_hash(r["job_description_text"]),
+                    )
+                    chosen = candidates[0]
+                    job_obj = jobs_by_raw[chosen["job_description_text"]]
+                    test_pairs.append(
+                        {
+                            "id": f"HF-PAIR-{len(test_pairs)+1:02d}",
+                            "persona_id": res_obj["persona_id"],
+                            "job_external_id": job_obj["external_id"],
+                            "job_id": job_obj["id"],
+                            "label": lbl,
+                            "label_ordinal": LABEL_TO_ORDINAL[lbl],
+                        }
+                    )
 
-        # Populate saved jobs for HF_RES_01 (2 saved jobs) and HF_RES_02 (1 saved job) for SmartJobResolver & Tenant Isolation
-        res01_pairs = [p["job_external_id"] for p in test_pairs if p["persona_id"] == "HF_RES_01"]
-        res02_pairs = [p["job_external_id"] for p in test_pairs if p["persona_id"] == "HF_RES_02"]
-        resumes_by_id["HF_RES_01"]["saved_job_external_ids"] = res01_pairs[:2]
-        resumes_by_id["HF_RES_02"]["saved_job_external_ids"] = res02_pairs[:1]
+            # Populate saved jobs for HF_RES_01 (2 saved jobs) and HF_RES_02 (1 saved job)
+            res01_pairs = [p["job_external_id"] for p in test_pairs if p["persona_id"] == "HF_RES_01"]
+            res02_pairs = [p["job_external_id"] for p in test_pairs if p["persona_id"] == "HF_RES_02"]
+            resumes_by_id["HF_RES_01"]["saved_job_external_ids"] = res01_pairs[:2]
+            resumes_by_id["HF_RES_02"]["saved_job_external_ids"] = res02_pairs[:1]
 
         _enrich_hierarchical_flags(db, test_pairs, resumes_by_id, jobs_by_ext)
 
-        # Build 30 train_calibration_pairs (10 Good, 10 Potential, 10 No Fit) for threshold calibration
         train_calibration_pairs: List[Dict[str, Any]] = []
-        cal_idx = 0
-        for lbl in ("Good Fit", "Potential Fit", "No Fit"):
-            for row in selection["cal_buckets"][lbl]:
-                cal_idx += 1
-                raw_res = row["resume_text"]
-                raw_jd = row["job_description_text"]
-                cal_res = _deterministic_parse_resume(
-                    raw_resume=raw_res,
-                    persona_id=f"HF_CAL_{cal_idx:02d}",
-                    user_uuid=f"30000000-0000-4000-8000-{cal_idx:012d}",
-                    idx=cal_idx,
-                    extract_skills_fn=extract_skills_from_text,
-                    db=db,
-                )
-                cal_job = _deterministic_parse_job(
-                    raw_jd=raw_jd,
-                    split_origin="train",
-                    external_id=f"hf_cal_job_{cal_idx:02d}",
-                    job_uuid=f"40000000-0000-4000-8000-{cal_idx:012d}",
-                    idx=cal_idx,
-                    extract_skills_fn=extract_skills_from_text,
-                )
-                train_calibration_pairs.append(
-                    {
-                        "id": f"HF-CAL-{cal_idx:02d}",
-                        "label": lbl,
-                        "label_ordinal": LABEL_TO_ORDINAL[lbl],
-                        "raw_resume_text": raw_res,
-                        "raw_jd_text": raw_jd,
-                        "profile": cal_res["profile"],
-                        "job": {
-                            "title": cal_job["title"],
-                            "company": cal_job["company"],
-                            "location": cal_job["location"],
-                            "required_skills": cal_job["required_skills"],
-                            "preferred_skills": cal_job["preferred_skills"],
-                        },
-                    }
-                )
+        if include_train_calibration:
+            if base_data is not None:
+                train_calibration_pairs = copy.deepcopy(base_data.get("train_calibration_pairs") or [])
+            else:
+                assert selection is not None
+                cal_idx = 0
+                for lbl in ("Good Fit", "Potential Fit", "No Fit"):
+                    for row in selection["cal_buckets"][lbl]:
+                        cal_idx += 1
+                        raw_res = row["resume_text"]
+                        raw_jd = row["job_description_text"]
+                        cal_res = _deterministic_parse_resume(
+                            raw_resume=raw_res,
+                            persona_id=f"HF_CAL_{cal_idx:02d}",
+                            user_uuid=f"30000000-0000-4000-8000-{cal_idx:012d}",
+                            idx=cal_idx,
+                            extract_skills_fn=extract_skills_from_text,
+                            db=db,
+                        )
+                        cal_job = _deterministic_parse_job(
+                            raw_jd=raw_jd,
+                            split_origin="train",
+                            external_id=f"hf_cal_job_{cal_idx:02d}",
+                            job_uuid=f"40000000-0000-4000-8000-{cal_idx:012d}",
+                            idx=cal_idx,
+                            extract_skills_fn=extract_skills_from_text,
+                        )
+                        train_calibration_pairs.append(
+                            {
+                                "id": f"HF-CAL-{cal_idx:02d}",
+                                "label": lbl,
+                                "label_ordinal": LABEL_TO_ORDINAL[lbl],
+                                "raw_resume_text": raw_res,
+                                "raw_jd_text": raw_jd,
+                                "profile": cal_res["profile"],
+                                "job": {
+                                    "title": cal_job["title"],
+                                    "company": cal_job["company"],
+                                    "location": cal_job["location"],
+                                    "required_skills": cal_job["required_skills"],
+                                    "preferred_skills": cal_job["preferred_skills"],
+                                },
+                            }
+                        )
 
         cv_tailoring_cases = _build_cv_tailoring_cases(resumes, test_pairs, jobs_by_ext)
 
@@ -948,7 +1169,8 @@ def build_snapshot(mode: str = "deterministic", seed: int = 42, output_path: Pat
 
         return snapshot
     finally:
-        db.close()
+        if owns_db:
+            db.close()
 
 
 def main() -> None:
@@ -961,9 +1183,32 @@ def main() -> None:
     )
     parser.add_argument("--seed", type=int, default=42, help="Deterministic random seed.")
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT_PATH, help="Output JSON snapshot path.")
+    parser.add_argument(
+        "--only-test-jobs",
+        action="store_true",
+        help="When --mode llm is used, only enrich split_origin=='test' jobs and keep train_extra deterministic.",
+    )
+    parser.add_argument(
+        "--skip-train-calibration",
+        action="store_true",
+        help="Skip building train_calibration_pairs to save time/size when generating IMP-33D LLM snapshot.",
+    )
+    parser.add_argument(
+        "--base-snapshot",
+        type=Path,
+        default=None,
+        help="Optional existing deterministic snapshot JSON to load base jobs/resumes/pairs without HF network fetch.",
+    )
     args = parser.parse_args()
 
-    snap = build_snapshot(mode=args.mode, seed=args.seed, output_path=args.output)
+    snap = build_snapshot(
+        mode=args.mode,
+        seed=args.seed,
+        output_path=args.output,
+        only_enrich_test_jobs=args.only_test_jobs,
+        include_train_calibration=not args.skip_train_calibration,
+        base_snapshot_path=args.base_snapshot,
+    )
     counts = snap["metadata"]["counts"]
     print(f"Snapshot written to {args.output} ({args.mode}): {json.dumps(counts)}")
 
