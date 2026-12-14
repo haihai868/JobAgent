@@ -419,3 +419,68 @@ def test_search_jobs_normalizes_remote_location_text(db_session):
         compact=True,
     )
     assert all(item.id != job.id for item in res_qualified.items)
+
+
+def test_enriched_lightcast_seed_integrity_and_enterprise_skills(db_session):
+    """Verify expanded offline Lightcast seed integrity (>= 200 skills, clean aliases) and enterprise non-sibling rule."""
+    import json
+    from app.services.taxonomy_service import SKILLS_SEED_PATH, TaxonomyService, clean_lookup_key
+
+    seed_data = json.loads(SKILLS_SEED_PATH.read_text(encoding="utf-8"))
+    assert len(seed_data) >= 200
+
+    seen_ids = set()
+    seen_canon = set()
+    seen_aliases = {}
+    for item in seed_data:
+        tid = item["taxonomy_id"]
+        canon = item["canonical_name"]
+        assert tid.startswith("KS") and len(tid) >= 16
+        assert tid not in seen_ids, f"Duplicate taxonomy_id: {tid}"
+        assert canon not in seen_canon, f"Duplicate canonical_name: {canon}"
+        seen_ids.add(tid)
+        seen_canon.add(canon)
+
+        for raw_al in item.get("aliases") or []:
+            key = clean_lookup_key(raw_al)
+            assert len(key) >= 2, f"Ambiguous <2-char alias '{raw_al}' -> '{key}' in {canon}"
+            if key in seen_aliases:
+                assert seen_aliases[key] == canon, (
+                    f"Duplicate alias '{key}' between {seen_aliases[key]} and {canon}"
+                )
+            seen_aliases[key] = canon
+
+    # Must not pre-seed terms specifically tested as unknown in test_ac2 / test_ac6
+    assert not ({"deepseek_r1", "astrojs", "bun_runtime"} & seen_canon)
+
+    TaxonomyService.ensure_initialized(db_session)
+    expected_resolutions = [
+        ("PHP", "php"),
+        ("Laravel", "laravel"),
+        ("Ruby on Rails", "ruby_on_rails"),
+        ("Scala", "scala"),
+        ("Snowflake", "snowflake"),
+        ("Databricks", "databricks"),
+        ("Tableau", "tableau"),
+        ("Power BI", "power_bi"),
+        ("Selenium", "selenium"),
+        ("Cypress", "cypress"),
+        ("SAP ERP", "sap_erp"),
+        ("Salesforce", "salesforce"),
+        ("ServiceNow", "servicenow"),
+        ("SharePoint", "sharepoint"),
+        ("Spring Boot", "spring_boot"),
+        ("Datadog", "datadog"),
+        ("Splunk", "splunk"),
+        ("ArgoCD", "argocd"),
+    ]
+    for raw_name, exp_canon in expected_resolutions:
+        dto = TaxonomyService.resolve_skill(raw_name, db=db_session, allow_ai_learning=False)
+        assert dto.canonical_name == exp_canon, f"Expected {exp_canon} for {raw_name}, got {dto.canonical_name}"
+        assert dto.source == "LIGHTCAST_OPEN"
+
+    # enterprise_platforms must NOT trigger Tier-3 0.70 sibling matching between unrelated platforms
+    user_dtos = TaxonomyService.build_user_skill_dtos(["Salesforce"], db=db_session)
+    sap_match = TaxonomyService.match_skill_hierarchical("SAP ERP", user_dtos, db=db_session)
+    assert sap_match.match_tier == "missing"
+

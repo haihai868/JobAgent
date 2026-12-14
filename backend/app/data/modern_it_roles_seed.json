@@ -183,12 +183,206 @@
       "swe",
       "developer",
       "kỹ sư phần mềm",
-      "lập trình viên"
+      "lập trình viên",
+      "senior software engineer",
+      "application developer",
+      "systems developer",
+      "programmer analyst"
     ],
     "core_category_ids": [
       "programming_languages",
       "backend_frameworks",
       "relational_databases"
+    ],
+    "source": "COMMUNITY"
+  },
+  {
+    "role_id": "data_scientist",
+    "title": "Data Scientist",
+    "domain": "data_and_ai",
+    "alternate_titles": [
+      "data scientist",
+      "applied scientist",
+      "research scientist",
+      "machine learning scientist",
+      "khoa học dữ liệu"
+    ],
+    "core_category_ids": [
+      "ai_ml_dl_core",
+      "programming_languages",
+      "mlops_data_engineering"
+    ],
+    "source": "COMMUNITY"
+  },
+  {
+    "role_id": "data_analyst_bi",
+    "title": "Data Analyst / BI Engineer",
+    "domain": "data_and_mlops",
+    "alternate_titles": [
+      "data analyst",
+      "bi developer",
+      "business intelligence analyst",
+      "bi engineer",
+      "tableau developer",
+      "power bi developer",
+      "chuyên viên phân tích dữ liệu"
+    ],
+    "core_category_ids": [
+      "relational_databases",
+      "mlops_data_engineering",
+      "programming_languages"
+    ],
+    "source": "COMMUNITY"
+  },
+  {
+    "role_id": "database_administrator",
+    "title": "Database Administrator (DBA)",
+    "domain": "data_and_mlops",
+    "alternate_titles": [
+      "dba",
+      "database administrator",
+      "oracle dba",
+      "sql server dba",
+      "database engineer",
+      "quản trị cơ sở dữ liệu"
+    ],
+    "core_category_ids": [
+      "relational_databases",
+      "nosql_key_value_databases",
+      "ci_cd_devops"
+    ],
+    "source": "COMMUNITY"
+  },
+  {
+    "role_id": "cybersecurity_engineer",
+    "title": "Cybersecurity / AppSec Engineer",
+    "domain": "security",
+    "alternate_titles": [
+      "security engineer",
+      "cybersecurity engineer",
+      "appsec engineer",
+      "application security engineer",
+      "infosec engineer",
+      "penetration tester",
+      "soc analyst",
+      "kỹ sư an toàn thông tin"
+    ],
+    "core_category_ids": [
+      "testing_qa_security",
+      "ci_cd_devops",
+      "cloud_platforms"
+    ],
+    "source": "COMMUNITY"
+  },
+  {
+    "role_id": "solutions_architect",
+    "title": "Solutions / Cloud Architect",
+    "domain": "architecture",
+    "alternate_titles": [
+      "solutions architect",
+      "cloud architect",
+      "software architect",
+      "enterprise architect",
+      "system architect",
+      "kiến trúc sư giải pháp"
+    ],
+    "core_category_ids": [
+      "cloud_platforms",
+      "containers_orchestration",
+      "testing_qa_security",
+      "backend_frameworks"
+    ],
+    "source": "COMMUNITY"
+  },
+  {
+    "role_id": "enterprise_erp_crm_developer",
+    "title": "Enterprise ERP / CRM Developer",
+    "domain": "enterprise_systems",
+    "alternate_titles": [
+      "sap developer",
+      "sap abap developer",
+      "sap consultant",
+      "salesforce developer",
+      "servicenow developer",
+      "erp developer",
+      "crm developer",
+      "sharepoint developer"
+    ],
+    "core_category_ids": [
+      "enterprise_platforms",
+      "relational_databases",
+      "programming_languages"
+    ],
+    "source": "COMMUNITY"
+  },
+  {
+    "role_id": "systems_network_administrator",
+    "title": "Systems & Network Administrator",
+    "domain": "infrastructure",
+    "alternate_titles": [
+      "systems administrator",
+      "system administrator",
+      "sysadmin",
+      "network engineer",
+      "network administrator",
+      "linux administrator",
+      "it infrastructure specialist"
+    ],
+    "core_category_ids": [
+      "ci_cd_devops",
+      "cloud_platforms"
+    ],
+    "source": "COMMUNITY"
+  },
+  {
+    "role_id": "embedded_iot_engineer",
+    "title": "Embedded / IoT Software Engineer",
+    "domain": "software_engineering",
+    "alternate_titles": [
+      "embedded software engineer",
+      "embedded engineer",
+      "firmware engineer",
+      "iot engineer",
+      "kỹ sư nhúng"
+    ],
+    "core_category_ids": [
+      "programming_languages",
+      "ci_cd_devops"
+    ],
+    "source": "COMMUNITY"
+  },
+  {
+    "role_id": "tech_lead_engineering_manager",
+    "title": "Tech Lead / Engineering Manager",
+    "domain": "engineering_leadership",
+    "alternate_titles": [
+      "tech lead",
+      "technical lead",
+      "engineering manager",
+      "software development manager",
+      "team lead"
+    ],
+    "core_category_ids": [
+      "soft_leadership_skills",
+      "testing_qa_security",
+      "backend_frameworks"
+    ],
+    "source": "COMMUNITY"
+  },
+  {
+    "role_id": "it_project_product_manager",
+    "title": "IT Project / Product Manager",
+    "domain": "product_and_delivery",
+    "alternate_titles": [
+      "it project manager",
+      "technical project manager",
+      "scrum master",
+      "product manager",
+      "business analyst",
+      "quản lý dự án it"
+    ],
+    "core_category_ids": [
+      "soft_leadership_skills"
     ],
     "source": "COMMUNITY"
   }

@@ -145,6 +145,7 @@ _CATEGORY_TO_BUCKET: Dict[str, str] = {
     "messaging_streaming": "infra_data",
     "mlops_data_engineering": "infra_data",
     "testing_qa_security": "practices",
+    "enterprise_platforms": "infra_data",
     "soft_leadership_skills": "practices",
 }
 
@@ -155,6 +156,13 @@ def normalize_skill(skill: str) -> str:
     compact = re.sub(r"[\.\-\_\s]+", "", raw_lower)
     mapped = SKILL_ALIAS_MAP.get(raw_lower) or SKILL_ALIAS_MAP.get(compact) or skill
     return TaxonomyService.resolve_skill(mapped, allow_ai_learning=False).canonical_name
+
+
+class _DisabledLLM:
+    """Sentinel provider that explicitly disables Tier-2 LLM calls even when TESTING=0."""
+
+
+DISABLED_LLM = _DisabledLLM()
 
 
 def enrich_with_llm(
@@ -210,7 +218,8 @@ def extract_skills_from_text(
         if re.search(pattern, text_lower):
             _register_candidate(display_name)
 
-    for scanned_dto in TaxonomyService.scan_text_for_skills(text_content, db=db):
+    cleaned_for_scan = re.sub(r"[,;:()\[\]{}•|!?\"']+", " ", text_content)
+    for scanned_dto in TaxonomyService.scan_text_for_skills(cleaned_for_scan, db=db):
         _register_candidate(scanned_dto.display_name)
 
     return found
@@ -222,16 +231,17 @@ def strip_emojis(text: str) -> str:
     return re.sub(r"[ \t]{2,}", " ", cleaned).strip()
 
 
-def extract_verified_nl_skills(
+def split_nl_affirmative_and_negated(
     natural_language_input: Optional[str],
     db: Optional[Session] = None,
-) -> List[str]:
+) -> Tuple[str, List[str], List[str]]:
     """
-    Extract verified skills from candidate natural-language input while filtering
-    negated clauses (e.g. 'chưa biết Kafka', 'haven't used Docker').
+    Split candidate natural-language input into affirmative prose/skills and negated clauses/skills
+    (e.g. 'chưa biết Kafka', 'haven't used Docker', 'never used Rust').
+    Returns: (affirmative_text, verified_skills, negated_skills).
     """
     if not natural_language_input or not natural_language_input.strip():
-        return []
+        return "", [], []
 
     TaxonomyService.ensure_initialized(db)
     segments = re.split(
@@ -240,6 +250,7 @@ def extract_verified_nl_skills(
         flags=re.IGNORECASE,
     )
     affirmative_parts: List[str] = []
+    negated_parts: List[str] = []
     for seg in segments:
         seg_clean = seg.strip()
         if not seg_clean:
@@ -250,19 +261,27 @@ def extract_verified_nl_skills(
             in_negation_span = False
             for clause in sub_clauses:
                 neg_matches = list(_NEGATION_CUE_RE.finditer(clause))
-                aff_matches = list(_AFFIRMATIVE_CUE_RE.finditer(clause))
+                aff_matches = [
+                    am
+                    for am in _AFFIRMATIVE_CUE_RE.finditer(clause)
+                    if not any(am.start() < nm.end() and am.end() > nm.start() for nm in neg_matches)
+                ]
                 if neg_matches and not aff_matches:
                     in_negation_span = True
+                    negated_parts.append(clause)
                     continue
                 if neg_matches and aff_matches:
                     last_neg = neg_matches[-1].end()
                     last_aff = aff_matches[-1].end()
                     if last_aff > last_neg:
                         in_negation_span = False
+                        if aff_matches[-1].start() > 0:
+                            negated_parts.append(clause[:aff_matches[-1].start()])
                         affirmative_parts.append(clause[aff_matches[-1].start():])
                     else:
                         if neg_matches[0].start() > 0:
                             affirmative_parts.append(clause[:neg_matches[0].start()])
+                        negated_parts.append(clause[neg_matches[0].start():])
                         in_negation_span = True
                     continue
                 if aff_matches:
@@ -270,12 +289,29 @@ def extract_verified_nl_skills(
                     affirmative_parts.append(clause)
                 elif not in_negation_span:
                     affirmative_parts.append(clause)
+                else:
+                    negated_parts.append(clause)
         else:
             affirmative_parts.append(seg_clean)
 
-    if not affirmative_parts:
-        return []
-    return extract_skills_from_text(" . ".join(affirmative_parts), db=db)
+    affirmative_text = ". ".join(p.strip(" ,.;") for p in affirmative_parts if p.strip(" ,.;"))
+    verified_skills = extract_skills_from_text(" . ".join(affirmative_parts), db=db) if affirmative_parts else []
+    verified_norm = {normalize_skill(s) for s in verified_skills}
+    raw_negated_skills = extract_skills_from_text(" . ".join(negated_parts), db=db) if negated_parts else []
+    negated_skills = [s for s in raw_negated_skills if normalize_skill(s) not in verified_norm]
+    return affirmative_text, verified_skills, negated_skills
+
+
+def extract_verified_nl_skills(
+    natural_language_input: Optional[str],
+    db: Optional[Session] = None,
+) -> List[str]:
+    """
+    Extract verified skills from candidate natural-language input while filtering
+    negated clauses (e.g. 'chưa biết Kafka', 'haven't used Docker').
+    """
+    _, verified_skills, _ = split_nl_affirmative_and_negated(natural_language_input, db=db)
+    return verified_skills
 
 
 def _skill_mentioned_in_text(skill_display: str, text_lower: str) -> bool:
@@ -651,7 +687,9 @@ class ATSCVEngine:
                 elif isinstance(item, str):
                     profile_skills.append(item)
 
-        nl_skills = extract_verified_nl_skills(natural_language_input, db=db)
+        affirmative_nl_text, nl_skills, negated_nl_skills = split_nl_affirmative_and_negated(
+            natural_language_input, db=db
+        )
 
         # Merge owned skills preserving order & deduplicating by canonical taxonomy name
         owned_skills: List[str] = []
@@ -677,6 +715,7 @@ class ATSCVEngine:
         # 3-Class JD Keyword Classification
         jd_keywords: List[str] = []
         matched_jd_keywords: List[str] = []
+        umbrella_matched_user_norm: Set[str] = set()
         transferable_skills: List[str] = []
         transferable_annotations: Dict[str, str] = {}
         missing_keywords_warnings: List[str] = []
@@ -702,10 +741,18 @@ class ATSCVEngine:
                     matched_jd_keywords.append(jd_kw)
                 elif m_res.match_tier == "umbrella":
                     matched_jd_keywords.append(jd_kw)
-                    u_norm = normalize_skill(m_res.matched_user_skill or "")
-                    if u_norm and jd_kw not in transferable_annotations.get(u_norm, ""):
-                        prev = transferable_annotations.get(u_norm)
-                        transferable_annotations[u_norm] = f"{prev}, {jd_kw}" if prev else jd_kw
+                    u_disp = m_res.matched_user_skill or ""
+                    u_norm = normalize_skill(u_disp)
+                    if u_norm:
+                        umbrella_matched_user_norm.add(u_norm)
+                    if u_disp:
+                        note = (
+                            f"{u_disp} (đáp ứng nhóm {jd_kw})"
+                            if lang == "vi"
+                            else f"{u_disp} (covers {jd_kw} group)"
+                        )
+                        if note not in transferable_skills:
+                            transferable_skills.append(note)
                 elif m_res.match_tier == "sibling":
                     missing_keywords_warnings.append(jd_kw)
                     jd_only_skills.append(jd_kw)
@@ -730,19 +777,25 @@ class ATSCVEngine:
                     jd_only_skills.append(jd_kw)
 
         missing_keywords_warnings = missing_keywords_warnings[:12]
-        jd_only_norm = {normalize_skill(s) for s in jd_only_skills} - owned_norm
+        guard_forbidden_skills = list(
+            dict.fromkeys(
+                jd_only_skills
+                + [s for s in negated_nl_skills if normalize_skill(s) not in owned_norm]
+            )
+        )
+        guard_forbidden_norm = {normalize_skill(s) for s in guard_forbidden_skills} - owned_norm
 
         # Order owned skills: matched JD skills first, then remaining owned skills
-        matched_norm = {normalize_skill(s) for s in matched_jd_keywords}
+        matched_norm = {normalize_skill(s) for s in matched_jd_keywords} | umbrella_matched_user_norm
         prioritized_skills = [s for s in owned_skills if normalize_skill(s) in matched_norm]
         other_skills = [s for s in owned_skills if normalize_skill(s) not in matched_norm]
         ordered_owned_skills = prioritized_skills + other_skills
 
         # Tier-1 Deterministic Content Builders
-        if natural_language_input and not summary:
-            t1_summary = strip_emojis(natural_language_input.strip())
-        elif natural_language_input and summary:
-            t1_summary = f"{summary} {strip_emojis(natural_language_input.strip())}"
+        if affirmative_nl_text and not summary:
+            t1_summary = strip_emojis(affirmative_nl_text.strip())
+        elif affirmative_nl_text and summary:
+            t1_summary = f"{summary} {strip_emojis(affirmative_nl_text.strip())}"
         elif summary:
             t1_summary = summary
         else:
@@ -814,14 +867,14 @@ class ATSCVEngine:
                 f"Owned Skills (STRICT WHITELIST): {', '.join(ordered_owned_skills) or 'None'}",
                 f"Existing Summary: {summary or 'None'}",
             ]
-            if natural_language_input:
-                ctx_lines.append(f"Additional Candidate Notes: {natural_language_input}")
+            if affirmative_nl_text:
+                ctx_lines.append(f"Additional Candidate Notes: {affirmative_nl_text}")
             if job is not None:
                 ctx_lines.append(f"Target Job: {job.title} at {job.company}")
                 if matched_jd_keywords:
                     ctx_lines.append(f"Verified Matched JD Keywords to emphasize: {', '.join(matched_jd_keywords)}")
-                if missing_keywords_warnings:
-                    ctx_lines.append(f"FORBIDDEN Unowned JD Skills (DO NOT INCLUDE): {', '.join(missing_keywords_warnings)}")
+            if guard_forbidden_skills:
+                ctx_lines.append(f"FORBIDDEN Unowned Skills (DO NOT INCLUDE): {', '.join(guard_forbidden_skills)}")
             if experiences:
                 exp_ctx = [f"[{i}] {exp}" for i, exp in enumerate(experiences)]
                 ctx_lines.append("Experiences:\n" + "\n".join(exp_ctx))
@@ -839,7 +892,7 @@ class ATSCVEngine:
             if isinstance(llm_res, StructuredCVDraft):
                 any_accepted = False
                 sanitized_sum, sum_ok = cls._sanitize_summary(
-                    llm_res.professional_summary, t1_summary, jd_only_norm, jd_only_skills
+                    llm_res.professional_summary, t1_summary, guard_forbidden_norm, guard_forbidden_skills
                 )
                 if sum_ok:
                     final_summary = sanitized_sum
@@ -854,7 +907,7 @@ class ATSCVEngine:
                     if idx in exp_map:
                         src_text = str(exp.get("description") or "") if isinstance(exp, dict) else ""
                         b_list, b_ok = cls._sanitize_bullets(
-                            exp_map[idx], src_text, t1_exp_bullets[idx], jd_only_norm, jd_only_skills, lang
+                            exp_map[idx], src_text, t1_exp_bullets[idx], guard_forbidden_norm, guard_forbidden_skills, lang
                         )
                         if b_ok:
                             final_exp_bullets[idx] = b_list
@@ -869,7 +922,7 @@ class ATSCVEngine:
                     if idx in prj_map:
                         src_text = str(prj.get("description") or "") if isinstance(prj, dict) else ""
                         b_list, b_ok = cls._sanitize_bullets(
-                            prj_map[idx], src_text, t1_proj_bullets[idx], jd_only_norm, jd_only_skills, lang
+                            prj_map[idx], src_text, t1_proj_bullets[idx], guard_forbidden_norm, guard_forbidden_skills, lang
                         )
                         if b_ok:
                             final_proj_bullets[idx] = b_list
@@ -878,8 +931,8 @@ class ATSCVEngine:
                 for hl in (llm_res.tailoring_highlights or []):
                     hl_clean = strip_emojis(hl)
                     if hl_clean and not any(
-                        normalize_skill(u) in jd_only_norm and _skill_mentioned_in_text(u, hl_clean.lower())
-                        for u in jd_only_skills
+                        normalize_skill(u) in guard_forbidden_norm and _skill_mentioned_in_text(u, hl_clean.lower())
+                        for u in guard_forbidden_skills
                     ):
                         llm_tailoring_highlights.append(hl_clean)
 

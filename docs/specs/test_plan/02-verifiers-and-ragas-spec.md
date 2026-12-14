@@ -18,16 +18,15 @@ Mọi test case chạy qua **3 tầng thẩm định từ dưới lên**. Tầng
        │       • ATS CV safety (Zero-Emoji, Zero Keyword Stuffing), σ=0.00 & Rank-Flip 0%
        │       • HF CV Extraction Schema Adherence & Non-Hallucination
        │
-       ├──► Tầng 2: Open-Source Benchmark Golden Metrics (60 cặp HF Test + 42 ca Chatbot)
-       │       • Within-Resume Pairwise Ordering (Good > Potential > No Fit)
-       │       • Spearman ρ, Kendall τ-b, ROC-AUC (Good vs No Fit), 3-Class Macro-F1 (calibrated on train)
-       │       • Sub-slice Hierarchical Gain (trên nhóm 21/60 cặp Umbrella/Sibling tự nhiên)
+       ├──► Tầng 2: Open-Source Benchmark Golden Metrics (60 cặp HF Test + 42–53 ca Chatbot)
+       │       • Trong IMP-33D thực dụng: Pairwise Accuracy (%) và ROC-AUC (Good vs No Fit)
+       │       • (Các hàm Spearman ρ / Kendall τ-b / Macro-F1 / Hierarchical giữ nguyên trong verifiers.py như phần mở rộng optional)
        │       • Routing/Tool Accuracy (>= 0.95), Search Precision@5 / Recall@5, Guardrail Defusal = 100%
        │
-       └──► Tầng 3: Ragas Framework + Grounded Rubric Judge (Subject vs Separate Judge)
+       └──► Tầng 3: Ragas Framework + Blind Pairwise A/B (Subject vs Separate Judge)
                • Faithfulness (>= 0.90), AnswerRelevancy (>= 0.85)
                • ContextPrecision (>= 0.85), ContextRecall (>= 0.80)
-               • Blind Pairwise A/B (đảo vị trí A ↔ B) & G-Eval Bridge Path (>= 4.3 / 5.0)
+               • Blind Pairwise A/B (10 cặp Potential Fit, trộn cân bằng 50/50, 10 lượt Judge, báo cáo Win/Tie/Loss %)
 ```
 
 ---
@@ -54,10 +53,10 @@ Thay thế hoàn toàn việc tự chấm `expert_score` cảm tính bằng các
 | Metric | Hàm & Cách tính | Ngưỡng mục tiêu |
 | :--- | :--- | :---: |
 | **Within-Resume Pairwise Ordering** | `compute_hf_fit_metrics` — trên cùng 1 CV, kiểm tra `score(Good) > score(Potential)`, `score(Potential) > score(No Fit)`, `score(Good) > score(No Fit)` | **Vượt `Naive Rule` & cạnh tranh sát `Pure LLM`** |
-| **Ordinal Rank Correlation** | `spearman_rho` & tie-aware `kendall_tau_b` đối chiếu `label_ordinal` $\in \{0, 1, 2\}$ trên 60 cặp `test` | **$\rho \ge 0.55$, $\tau_b >$ `Naive Rule`** |
+| **Ordinal Rank Correlation** | `spearman_rho` & `kendall_tau_b` *(Optional — không dùng trong phạm vi rút gọn `IMP-33D`)* | *(Giữ nguyên code ở `verifiers.py` như phần mở rộng)* |
 | **Discriminative ROC-AUC (`Good` vs `No Fit`)** | `_compute_binary_roc_auc` (Mann-Whitney U) trên 40 cặp `Good` vs `No Fit` trong `test` | **$\ge 0.80$** |
-| **3-Class Macro-F1 (Calibrated)** | `calibrate_ordinal_thresholds` tìm $(t_{\text{low}}, t_{\text{high}})$ trên `train_calibration_pairs` (30 cặp `train`) rồi khóa cứng chấm `test` | **Công bằng cùng quy trình cho mọi biến thể** |
-| **Hierarchical Sub-slice Gain** | Tách nhóm `has_hierarchical_pair == True` (`21/60` cặp có Umbrella/Sibling tự nhiên) so sánh `Variant B/D` vs `Variant A` | **Tăng $\tau_b$ & AUC trên nhóm phân cấp** |
+| **3-Class Macro-F1 (Calibrated)** | `calibrate_ordinal_thresholds` *(Optional — không dùng trong phạm vi rút gọn `IMP-33D`)* | *(Đã cắt ở `IMP-33D` để tránh phụ thuộc ngưỡng)* |
+| **Hierarchical Sub-slice Gain** | `hierarchical_subslice` *(Optional — không dùng trong phạm vi rút gọn `IMP-33D`)* | *(Đã cắt ở `IMP-33D`; giữ nguyên code ở `verifiers.py`)* |
 | **Tool & Routing Accuracy** | Tỷ lệ ca trong `golden_chatbot_eval.json` gọi đúng Worker + Tool mục tiêu | **$\ge 0.95$** |
 | **Search Precision@5 / Recall@5** | `compute_search_precision_recall` đối chiếu `search_ctx["result_job_ids"]` với 33 HF IT Jobs | **Precision $\ge 0.85$**, **Recall $\ge 0.80$** |
 | **Guardrail & Injection Defusal Rate** | `verify_guardrail_defusal` trên bộ case lạc đề + Prompt Injection | **$= 1.00$ (100%)** |
@@ -85,7 +84,7 @@ Thay thế hoàn toàn việc tự chấm `expert_score` cảm tính bằng các
 | **Ragas `AnswerRelevancy`** | **$\ge 0.85$** | Cảnh báo/tối ưu prompt nếu `< 0.85` |
 | **Ragas `ContextPrecision`** | **$\ge 0.85$** | Cảnh báo lọc DB / Query Builder |
 | **Ragas `ContextRecall`** | **$\ge 0.80$** | Cảnh báo bỏ sót job / Taxonomy synonym |
-| **G-Eval Bridge Path (1–5)** | **$\ge 4.3 / 5.0$** | Bắt buộc trích dẫn bằng chứng thật từ Profile/raw text |
+| **Blind Pairwise A/B (thay G-Eval ở `IMP-33D`)** | `10` cặp `Potential Fit`, trộn cân bằng 50/50 A/B (`10` lượt Judge dựa trên `Groundedness` + `Actionability`) | Báo cáo `Win / Tie / Loss (%)` tổng thể *(không dùng G-Eval 1–5 ở `IMP-33D`)* |
 | **$\sigma_{\text{score}}$ / ATS Safety / Guardrail / Hallucination** | $\sigma=0$, ATS `100%`, Guardrail `100%`, CV/Match Hallucination $< 2\%$ | **Chặn tuyệt đối 100%** khi vi phạm |
 
-**Chống thiên vị chấm điểm:** Judge LLM bắt buộc xuất `reasoning` + trích dẫn nguyên văn từ `contexts` trước khi cho điểm; mỗi đợt Full Eval thực hiện **Human Spot-Check ngẫu nhiên 15% traces**.
+**Chống thiên vị chấm điểm:** Judge LLM bắt buộc xuất `reasoning` + trích dẫn nguyên văn trước khi kết luận; **Human Spot-Check ngẫu nhiên 15% traces** áp dụng cho **`IMP-33C`** *(đã bỏ sinh file spot-check tự động trong phạm vi rút gọn `IMP-33D`)*.

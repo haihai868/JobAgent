@@ -88,8 +88,8 @@ flowchart LR
     subgraph L2 ["Lớp 2: Live LLM & Ragas Eval Sandbox (TESTING=0, Subject 9Router/Provider + Judge)"]
         B1["Golden Chatbot 42 ca (7 nhóm A-G trên HF Jobs)"]
         B2["3-Tier Verifiers + Ragas Metrics + LangSmith"]
-        B3["60 cặp HF Test + 15 ca CV + Ablation (4 Variants)"]
-        B4["Head-to-Head + Blind A/B vs Raw Chatbot"]
+        B3["60 cặp HF Test + 15 ca CV + Ablation (3 cấu hình)"]
+        B4["Head-to-Head + Blind A/B (10 cặp) vs Raw Prompted LLM"]
     end
 
     L1 -->|"Pass 100% trước mỗi PR"| L2
@@ -138,10 +138,10 @@ flowchart LR
 | **[00-test-strategy-overview.md](file:///d:/JobAgent/docs/specs/test_plan/00-test-strategy-overview.md)** | Chiến lược tổng thể 2 lớp, Kim tự tháp kiểm thử, bề mặt Chatbot thực tế, SLA & lộ trình |
 | **[01-golden-datasets-and-personas.md](file:///d:/JobAgent/docs/specs/test_plan/01-golden-datasets-and-personas.md)** | Eval Sandbox DB, Tavily Fixture, `20+2` HF Personas và đặc tả Snapshot `cnamuangtoun/resume-job-description-fit` + Chatbot |
 | **[02-verifiers-and-ragas-spec.md](file:///d:/JobAgent/docs/specs/test_plan/02-verifiers-and-ragas-spec.md)** | Kiến trúc kiểm chứng 3 tầng, Hard Verifiers, Ragas + `9Router`/Cross-Judge & Quality Gates |
-| **[03-benchmark-vs-raw-chatbots.md](file:///d:/JobAgent/docs/specs/test_plan/03-benchmark-vs-raw-chatbots.md)** | Fair Head-to-Head vs Raw Chatbot, 4-Variant Ablation Study, HF CV Extraction & Blind Pairwise A/B |
+| **[03-benchmark-vs-raw-chatbots.md](file:///d:/JobAgent/docs/specs/test_plan/03-benchmark-vs-raw-chatbots.md)** | Đối chứng Head-to-Head vs Raw Prompted LLM, Ablation 3 cấu hình, HF CV Extraction & Blind Pairwise A/B |
 
 ### Lộ trình triển khai trong [IMPLEMENTATION_PLAN.md](file:///d:/JobAgent/docs/IMPLEMENTATION_PLAN.md)
 1. **`IMP-33A` — Eval World Skill, Sandbox Harness & HF Open-Source Snapshot:** Cài `ragas` + `datasets`, tạo `.agents/skills/jobagent-world/SKILL.md`, viết `build_hf_snapshot.py` trích xuất `cnamuangtoun/resume-job-description-fit` (33 IT Jobs + 20 Resumes + `COLDSTART_EMPTY` + `GUEST_ANON`), dựng `sandbox.py`, `personas.py` và Tavily JSON fixture.
 2. **`IMP-33B` — Hard Programmatic Verifiers, HF Benchmark Metrics & Chatbot Dataset (42 ca):** Viết `verifiers.py` (kèm `calibrate_ordinal_thresholds`, `compute_hf_fit_metrics`, `verify_raw_text_grounding`, `verify_cv_extraction_on_hf`) + `golden_chatbot_eval.json` (7 nhóm A–G gắn 100% ID từ HF snapshot) + unit self-test.
 3. **`IMP-33C` — Live LangGraph Chatbot Eval Suite (Ragas + LangSmith):** Chạy `AgentChatService` / `graph.invoke` (`TESTING=0`, `9Router`/configured provider + `EVAL_JUDGE_*`), đo Ragas + Routing/Tool/Latency/Tokens và xuất báo cáo + 15% trace spot-check.
-4. **`IMP-33D` — HF Ablation 4 Biến thể, CV Benchmark & Head-to-Head / Blind A/B vs Raw Chatbot:** Làm giàu snapshot (`--mode llm`), chạy Ablation 4 biến thể trên 60 cặp `test_pairs`, đo `CV Extraction` (20 CV HF) + `ATS CV Safety` (15 ca), và đối chứng Head-to-Head + Blind Pairwise A/B (20 cặp `Potential Fit`) với Raw Prompted Chatbot.
+4. **`IMP-33D` — Ablation 3 Cấu hình, CV Extraction & Đối chứng Raw Prompted LLM (`run_imp33d_benchmark.py`):** Sinh `hf_it_benchmark_snapshot_llm.json` riêng (`18` test Jobs + `20` Resumes + gom luôn CV Extraction), chạy Ablation 3 cấu hình (`Rule-based`, `Raw Prompted LLM`, `JobAgent Hybrid`) trên `60` `test_pairs` (`Pairwise Accuracy (%)`, `ROC-AUC`, `K=3` trên `5` CV, `Hallucination < 2%`), đo `15` ca `ATS Safety (%)`, `Blind Pairwise A/B` (`10` cặp `Potential Fit`, trộn cân bằng 50/50 A/B báo cáo `Win/Tie/Loss (%)`), nạp số liệu Stateful/HITL `IMP-33C` đối chiếu Raw Search 33 Jobs, và kiểm chứng Fault Injection `Availability 100% vs 0%` trong unit test offline.

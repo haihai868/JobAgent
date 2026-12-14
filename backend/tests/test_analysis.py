@@ -1385,7 +1385,426 @@ Python developer.
     assert len(report.violations) >= 3
 
 
+def _create_user_with_profile(client, prefix: str, skills: list[dict], experiences: list[dict] | None = None):
+    email = f"{prefix}_{uuid.uuid4().hex[:6]}@example.com"
+    client.post("/api/v1/auth/register", json={"email": email, "password": "Password123!", "full_name": "Nguyen Van A"})
+    token = client.post("/api/v1/auth/login", json={"email": email, "password": "Password123!"}).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    uid = uuid.UUID(client.get("/api/v1/auth/me", headers=headers).json()["id"])
+    client.put(
+        "/api/v1/candidate-profile",
+        json={
+            "summary": "Backend Engineer",
+            "target_roles": ["Backend Engineer"],
+            "skills": skills,
+            "experiences": experiences or [],
+        },
+        headers=headers,
+    )
+    return headers, uid
 
 
+def test_bug1_skill_gap_and_compare_do_not_leak_global_llm_calls(client, db_session, monkeypatch):
+    """Bug #1 regression: analyze_skill_gap & compare_multiple_jobs must not invoke global LLM during inner Tier-1 match."""
+    import app.integrations.llm as llm_mod
+
+    _, uid = _create_user_with_profile(
+        client,
+        "bug1",
+        skills=[{"name": "Python", "category": "technical"}, {"name": "FastAPI", "category": "technical"}],
+    )
+    j1 = Job(
+        source="TestSeed",
+        external_id=f"bug1a_{uuid.uuid4().hex[:6]}",
+        title="Python Backend Engineer",
+        company="AlphaTech",
+        location="Hanoi",
+        employment_type="Full-time",
+        is_remote=False,
+        description="Build FastAPI services with Kafka.",
+        required_skills=["Python", "FastAPI", "Kafka"],
+        preferred_skills=[],
+        experience_requirements={"level": "mid"},
+    )
+    j2 = Job(
+        source="TestSeed",
+        external_id=f"bug1b_{uuid.uuid4().hex[:6]}",
+        title="Platform Engineer",
+        company="BetaTech",
+        location="Remote",
+        employment_type="Full-time",
+        is_remote=True,
+        description="Manage Docker and Kubernetes.",
+        required_skills=["Python", "Docker", "Kubernetes"],
+        preferred_skills=[],
+        experience_requirements={"level": "mid"},
+    )
+    db_session.add_all([j1, j2])
+    db_session.commit()
+    j1_id, j2_id = j1.id, j2.id
+
+    class _CounterRunner:
+        def __init__(self, counter_box, schema_cls):
+            self.counter_box = counter_box
+            self.schema_cls = schema_cls
+
+        def invoke(self, _messages):
+            self.counter_box["calls"] += 1
+            if self.schema_cls is StructuredSkillGapInsight:
+                return StructuredSkillGapInsight(bridge_items=[], capstone_project_idea="Upgrade", action_plan=["Step 1"])
+            if self.schema_cls is StructuredComparisonInsight:
+                return StructuredComparisonInsight(
+                    best_immediate_fit_reason="Fit",
+                    best_long_term_growth_reason="Growth",
+                    application_strategy=["Apply"],
+                    summary_advice="Advice",
+                )
+            return StructuredMatchInsight(strengths=["Python"], skill_gaps=[], advice="Ok", evidence_mappings=[], interview_talking_points=[])
+
+    class _FakeLLM:
+        def __init__(self):
+            self.calls = 0
+            self._box = {"calls": 0}
+
+        def with_structured_output(self, schema_cls):
+            outer = self
+
+            class _Proxy:
+                def invoke(self, msgs):
+                    outer.calls += 1
+                    outer._box["calls"] += 1
+                    return _CounterRunner(outer._box, schema_cls).invoke(msgs)
+
+            return _Proxy()
+
+    class _NoLLM:
+        pass
+
+    global_llm = _FakeLLM()
+    monkeypatch.setattr(llm_mod, "is_llm_configured", lambda: True)
+    monkeypatch.setattr(llm_mod, "model", global_llm)
+
+    # Disabling LLM explicitly must keep global LLM calls == 0
+    AnalysisService.analyze_skill_gap(db_session, uid, j1_id, llm_provider=_NoLLM())
+    AnalysisService.compare_multiple_jobs(db_session, uid, [j1_id, j2_id], llm_provider=_NoLLM())
+    assert global_llm.calls == 0
+
+    # Passing a custom LLM must invoke only 1 Tier-2 call on that custom LLM and 0 global calls
+    custom_llm = _FakeLLM()
+    AnalysisService.analyze_skill_gap(db_session, uid, j1_id, llm_provider=custom_llm)
+    assert global_llm.calls == 0
+    assert custom_llm.calls == 1
+
+    custom_llm.calls = 0
+    AnalysisService.compare_multiple_jobs(db_session, uid, [j1_id, j2_id], llm_provider=custom_llm)
+    assert global_llm.calls == 0
+    assert custom_llm.calls == 1
+
+
+def test_bug2_ats_cv_umbrella_match_does_not_stuff_jd_keyword_into_skills(client, db_session):
+    """Bug #2 regression: umbrella match must not inject parent JD keyword into TECHNICAL SKILLS section."""
+    from tests.evals.verifiers import verify_ats_cv_safety
+
+    _, uid = _create_user_with_profile(
+        client,
+        "bug2",
+        skills=[
+            {"name": "Docker", "category": "technical"},
+            {"name": "System Design", "category": "technical"},
+            {"name": "FastAPI", "category": "technical"},
+        ],
+    )
+
+    job = Job(
+        source="TestSeed",
+        external_id=f"umb_{uuid.uuid4().hex[:6]}",
+        title="Platform Backend Engineer",
+        company="CloudScale",
+        location="Remote",
+        employment_type="Full-time",
+        is_remote=True,
+        description="Build distributed services and Microservices architecture with Docker.",
+        required_skills=["Docker", "Microservices"],
+        preferred_skills=[],
+        experience_requirements={"level": "mid"},
+    )
+    db_session.add(job)
+    db_session.commit()
+
+    draft = AnalysisService.generate_cv_draft(
+        db_session, uid, target_job_id=job.id, language="en"
+    )
+    oracle = verify_ats_cv_safety(
+        draft.markdown_content,
+        profile_skills=["Docker", "System Design", "FastAPI"],
+        jd_only_skills=["Microservices"],
+        db=db_session,
+    )
+    assert oracle.passed is True, f"ATS violations: {oracle.violations}"
+    assert any("Microservices" in item for item in draft.transferable_skills)
+
+
+def test_bug3_ats_cv_nl_negation_stripped_from_summary_and_blocked_in_tier2(client, db_session):
+    """Bug #3 regression: negated skills in NL input must not appear in SUMMARY or SKILLS even with Tier-2 LLM."""
+    from app.services.ats_cv_engine import _extract_section_body
+
+    _, uid = _create_user_with_profile(
+        client,
+        "bug3",
+        skills=[{"name": "Python", "category": "technical"}, {"name": "SQL", "category": "technical"}],
+        experiences=[
+            {
+                "company": "Acme Corp",
+                "role": "Backend Engineer",
+                "start_date": "2023-01",
+                "end_date": "2024-01",
+                "description": "Built Python services.",
+            }
+        ],
+    )
+
+    class _NegationLeakyLLM:
+        def with_structured_output(self, _schema):
+            class _Runner:
+                def invoke(self, _msgs):
+                    return StructuredCVDraft(
+                        professional_summary="Experienced in Prometheus monitoring and Rust systems.",
+                        rewritten_experiences=[
+                            StructuredCVExperienceRewrite(
+                                anchor_index=0,
+                                bullets=["Built telemetry dashboards using Prometheus and Rust."],
+                            )
+                        ],
+                        rewritten_projects=[],
+                        tailoring_highlights=["Added Prometheus and Rust skills."],
+                    )
+
+            return _Runner()
+
+    nl_text = "I have 6 months of production monitoring experience with Prometheus, though I have never used Rust."
+    draft = AnalysisService.generate_cv_draft(
+        db_session,
+        uid,
+        target_job_id=None,
+        natural_language_input=nl_text,
+        language="en",
+        llm_provider=_NegationLeakyLLM(),
+    )
+    summary_body = _extract_section_body(draft.markdown_content, ("PROFESSIONAL SUMMARY",))
+    skills_body = _extract_section_body(draft.markdown_content, ("TECHNICAL SKILLS",))
+    assert "rust" not in summary_body.lower()
+    assert "rust" not in skills_body.lower()
+    assert "prometheus" in skills_body.lower()
+
+    # Overlap check: "haven't worked with COBOL" must NOT match affirmative "worked with" inside negation
+    from app.services.ats_cv_engine import extract_verified_nl_skills
+
+    nl_overlap = extract_verified_nl_skills(
+        "I have worked with GraphQL APIs in side projects, and haven't worked with COBOL.",
+        db=db_session,
+    )
+    assert "GraphQL" in nl_overlap
+    assert all("cobol" not in s.lower() for s in nl_overlap)
+
+
+def test_bug5_skill_gap_tier2_prompt_includes_experiences_and_jd_description(client, db_session):
+    """Bug #5 regression: Tier-2 skill gap prompt must include real experiences & JD description, and guard canonical names."""
+    email = f"bug5_{uuid.uuid4().hex[:6]}@example.com"
+    client.post("/api/v1/auth/register", json={"email": email, "password": "Password123!", "full_name": "Bug Five"})
+    token = client.post("/api/v1/auth/login", json={"email": email, "password": "Password123!"}).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    uid = uuid.UUID(client.get("/api/v1/auth/me", headers=headers).json()["id"])
+
+    client.put(
+        "/api/v1/candidate-profile",
+        json={
+            "summary": "Data Engineer",
+            "target_roles": ["Data Engineer"],
+            "skills": [{"name": "Python (Programming Language)", "category": "technical"}],
+            "experiences": [
+                {
+                    "company": "Acme Cloud Corp",
+                    "role": "Data Engineer",
+                    "start_date": "2022-01",
+                    "end_date": "2024-01",
+                    "description": "Built AWS data pipelines and ETL jobs.",
+                }
+            ],
+            "projects": [],
+        },
+        headers=headers,
+    )
+
+    job = Job(
+        source="TestSeed",
+        external_id=f"bug5_{uuid.uuid4().hex[:6]}",
+        title="Streaming Data Engineer",
+        company="StreamCo",
+        location="Remote",
+        employment_type="Full-time",
+        is_remote=True,
+        description="Design distributed Kafka streaming platform for real-time telemetry ingestion.",
+        required_skills=["Python (Programming Language)", "Kafka"],
+        preferred_skills=[],
+        experience_requirements={"level": "mid"},
+    )
+    db_session.add(job)
+    db_session.commit()
+
+    captured_prompts = []
+
+    class _CapturingLLM:
+        def with_structured_output(self, _schema):
+            class _Runner:
+                def invoke(self, msgs):
+                    captured_prompts.append("\n".join(str(getattr(m, "content", m)) for m in msgs))
+                    return StructuredSkillGapInsight(
+                        bridge_items=[
+                            StructuredGapBridgeItem(
+                                skill="Kafka",
+                                reason="Cần xử lý streaming.",
+                                recommendation="Học Kafka Producer/Consumer.",
+                                existing_foundation=["Python"],
+                                bridge_strategy="Dùng kinh nghiệm ETL từ Acme Cloud Corp chuyển sang Kafka.",
+                                project_upgrade_suggestion="Thêm Kafka vào pipeline.",
+                            )
+                        ],
+                        capstone_project_idea="Streaming pipeline.",
+                        action_plan=["1. Học Kafka"],
+                    )
+
+            return _Runner()
+
+    gap = AnalysisService.analyze_skill_gap(db_session, uid, job.id, llm_provider=_CapturingLLM())
+    assert len(captured_prompts) == 1
+    assert "Acme Cloud Corp" in captured_prompts[0]
+    assert "distributed Kafka streaming platform" in captured_prompts[0]
+    kafka_gap = next(g for g in gap.critical_gaps + gap.important_gaps if g.skill == "Kafka")
+    assert any("python" in f.lower() for f in kafka_gap.existing_foundation)
+
+
+def test_bug6_profile_extraction_single_llm_call_and_grounded_fallback(db_session):
+    """Bug #6 regression: extract() makes exactly 1 LLM call (no hidden AI learning call) and uses grounded CV skills on fallback without inventing Python."""
+    from app.schemas.profile import OutputProfile, SkillItem
+    from app.services.profile_extraction_service import ProfileExtractionService
+
+    class _CountingExtractorLLM:
+        def __init__(self):
+            self.calls = 0
+
+        def with_structured_output(self, _schema):
+            outer = self
+
+            class _Runner:
+                def invoke(self, _msgs):
+                    outer.calls += 1
+                    return OutputProfile(
+                        summary="Senior Enterprise Engineer",
+                        target_roles=["Enterprise Architect"],
+                        skills=[
+                            SkillItem(name="CustomLegacyERP", category="technical"),
+                            SkillItem(name="Python", category="technical"),
+                        ],
+                    )
+
+            return _Runner()
+
+    counting_llm = _CountingExtractorLLM()
+    extractor = ProfileExtractionService(llm_provider=counting_llm)
+    prof = extractor.extract(uuid.uuid4(), "Senior Engineer with CustomLegacyERP and Python.", db=db_session)
+    assert counting_llm.calls == 1
+    assert getattr(extractor, "last_used_fallback", None) is False
+    assert getattr(extractor, "last_error", "unexpected") is None
+    assert len(prof.skills) == 2
+
+    class _FailingExtractorLLM:
+        def with_structured_output(self, _schema):
+            class _Runner:
+                def invoke(self, _msgs):
+                    raise RuntimeError("Simulated extraction timeout")
+
+            return _Runner()
+
+    failing_extractor = ProfileExtractionService(llm_provider=_FailingExtractorLLM())
+    fb_prof = failing_extractor.extract(
+        uuid.uuid4(),
+        "Backend Software Engineer experienced with Java, Spring Boot and PostgreSQL.",
+        db=db_session,
+    )
+    assert getattr(failing_extractor, "last_used_fallback", False) is True
+    assert bool(getattr(failing_extractor, "last_error", None)) is True
+    fb_names = {str(s.get("name", "")).lower() for s in (fb_prof.skills or [])}
+    assert "python" not in fb_names
+    assert any("java" in n for n in fb_names)
+    assert any("postgresql" in n for n in fb_names)
+
+
+def test_bug7a_analyze_match_tier2_guard_blocks_short_source_and_missing_skill_in_strengths(client, db_session):
+    """Bug #7a regression: Tier-2 match guard must reject 1-char evidence sources and fabricated missing skills inside strengths."""
+    _, uid = _create_user_with_profile(
+        client,
+        "bug7a",
+        skills=[
+            {"name": "Python", "category": "technical"},
+            {"name": "FastAPI", "category": "technical"},
+        ],
+        experiences=[
+            {
+                "company": "AcmeTech",
+                "role": "Backend Engineer",
+                "start_date": "2023-01",
+                "end_date": "2024-06",
+                "description": "Built FastAPI services in Python.",
+            }
+        ],
+    )
+    job = Job(
+        source="TestSeed",
+        external_id=f"bug7a_{uuid.uuid4().hex[:6]}",
+        title="Platform Engineer",
+        company="InfraLabs",
+        location="Remote",
+        employment_type="Full-time",
+        is_remote=True,
+        description="Build Python services deployed on Kubernetes and Rust.",
+        required_skills=["Python", "Kubernetes", "Rust"],
+        preferred_skills=[],
+        experience_requirements={"level": "mid"},
+    )
+    db_session.add(job)
+    db_session.commit()
+
+    class _HallucinatingMatchLLM:
+        def with_structured_output(self, _schema):
+            class _Runner:
+                def invoke(self, _msgs):
+                    return StructuredMatchInsight(
+                        strengths=[
+                            "Ứng viên thành thạo Rust và Kubernetes vượt trội.",
+                            "Kinh nghiệm thực chiến với FastAPI và Python tại AcmeTech.",
+                        ],
+                        skill_gaps=["Thiếu Kubernetes và Rust."],
+                        advice="Cần bổ sung Rust và Kubernetes.",
+                        evidence_mappings=[
+                            ProjectEvidenceItem(
+                                source_type="experience",
+                                source_name="a",
+                                matched_skills=["Python"],
+                                jd_requirement="Python",
+                                alignment_explanation="Matched Python",
+                            )
+                        ],
+                        interview_talking_points=["Nói về FastAPI"],
+                    )
+
+            return _Runner()
+
+    res = AnalysisService.analyze_match(db_session, uid, job.id, llm_provider=_HallucinatingMatchLLM())
+    assert all(ev.source_name != "a" for ev in res.evidence_mappings)
+    assert any("AcmeTech" in ev.source_name for ev in res.evidence_mappings)
+    joined_strengths = " ".join(res.strengths).lower()
+    assert "rust" not in joined_strengths
+    assert "kubernetes" not in joined_strengths
+    assert "fastapi" in joined_strengths
 
 

@@ -467,3 +467,50 @@ def test_hf_benchmark_datasets_schema_and_referential_integrity():
 
     # 3. tavily_web_fixture.json still present for offline /websearch testing
     assert (DATA_DIR / "tavily_web_fixture.json").exists()
+
+
+def test_bug4_raw_text_grounding_handles_taxonomy_aliases_pdf_glued_and_umbrella(db_session):
+    """Bug #4 regression: verify_raw_text_grounding & verify_cv_extraction_on_hf handle Taxonomy aliases, glued PDF text, and verified umbrella children without allowing true hallucinations."""
+    raw_cv = (
+        "Senior Engineer experienced with PythonDjango, ASP.NET, Oracle, Docker and System Design. "
+        "Previous work at AcmeSystems."
+    )
+
+    ok_res = verify_raw_text_grounding(
+        claimed_skills=[
+            "Oracle Database",
+            ".NET / ASP.NET Core",
+            "Python (Programming Language)",
+            "Microservices",
+        ],
+        claimed_sources=["AcmeSystems", "Software Engineer @ Candidate Experience (HF_RES_14)"],
+        raw_resume_text=raw_cv,
+        db=db_session,
+    )
+    assert ok_res.passed is True, f"Unexpected raw grounding failure: {ok_res.violations}"
+
+    # Must still reject genuine hallucinations, unsupported umbrella categories, and fabricated sources
+    bad_res = verify_raw_text_grounding(
+        claimed_skills=["Rust", "Cloud Computing"],
+        claimed_sources=["FakeCorp Labs"],
+        raw_resume_text=raw_cv,
+        db=db_session,
+    )
+    assert bad_res.passed is False
+    assert len(bad_res.violations) == 3
+
+    # CV extraction verifier must accept canonicalized aliases present in raw CV, while rejecting invented skills
+    ok_prof = OutputProfile(
+        summary="Senior Engineer",
+        target_roles=["Backend Engineer"],
+        skills=[SkillItem(name="Oracle Database"), SkillItem(name=".NET / ASP.NET Core")],
+    )
+    assert verify_cv_extraction_on_hf(ok_prof, raw_cv, db=db_session).passed is True
+
+    bad_prof = OutputProfile(
+        summary="Senior Engineer",
+        target_roles=["Backend Engineer"],
+        skills=[SkillItem(name="Oracle Database"), SkillItem(name="Rust")],
+    )
+    assert verify_cv_extraction_on_hf(bad_prof, raw_cv, db=db_session).passed is False
+

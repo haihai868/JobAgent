@@ -356,3 +356,59 @@ def test_ac6_chatbot_websearch_routing_and_search_ctx(db_session):
     ctx = extract_search_ctx(fake_messages)
     assert ctx is not None
     assert ctx["result_job_ids"] == [fake_jid]
+
+
+def test_bug7b_web_job_parser_long_jd_us_location_and_fallback_flag(db_session):
+    """Bug #7b regression: sanitize_raw_jd_content preserves 6500 chars, _infer_location detects US cities, and extract_batch supports fallback_invalid_as_deterministic."""
+    from app.services.web_job_parser_service import _infer_location
+
+    long_jd = ("Build scalable Python and AWS microservices architecture. " * 115) + " TailSectionMarkerEnd."
+    assert len(long_jd) > 6500
+    sanitized = sanitize_raw_jd_content(long_jd)
+    assert "TailSectionMarkerEnd" in sanitized
+
+    assert _infer_location("Location: Austin, TX (Hybrid)") == "Austin, TX"
+    assert _infer_location("Work from San Francisco, CA or Remote") == "San Francisco, CA"
+    assert _infer_location("Fully Remote role") == "Remote"
+
+    class _FalseInvalidLLM:
+        def with_structured_output(self, _schema):
+            class _Runner:
+                def invoke(self, _msgs):
+                    return BatchExtractedWebJobs(
+                        jobs=[
+                            ExtractedWebJobItem(
+                                source_url="https://huggingface.co/datasets/cnamuangtoun/resume-job-description-fit#job-hf_test_99",
+                                is_valid_jd=False,
+                                title="Backend Engineer",
+                                company="HF Tech",
+                            )
+                        ]
+                    )
+
+            return _Runner()
+
+    hit = RawWebJobHit(
+        url="https://huggingface.co/datasets/cnamuangtoun/resume-job-description-fit#job-hf_test_99",
+        canonical_url="https://huggingface.co/datasets/cnamuangtoun/resume-job-description-fit#job-hf_test_99",
+        title="Backend Python Engineer - HF Tech",
+        content="Austin, TX. Required: Python, FastAPI, PostgreSQL.",
+        raw_content="Austin, TX. Required: Python, FastAPI, PostgreSQL.",
+        source_domain="huggingface.co",
+        source_label="hf_test",
+    )
+
+    # Default behavior stays strict (aggregator/invalid rejected)
+    default_res = WebJobExtractionService.extract_batch(
+        db_session, [hit], llm_provider=_FalseInvalidLLM()
+    )
+    assert default_res == []
+
+    # When enabled for known single-JD datasets, false is_valid_jd falls back deterministically
+    fb_res = WebJobExtractionService.extract_batch(
+        db_session, [hit], llm_provider=_FalseInvalidLLM(), fallback_invalid_as_deterministic=True
+    )
+    assert len(fb_res) == 1
+    assert fb_res[0]["location"] == "Austin, TX"
+    assert "python" in set(fb_res[0]["canonical_skills"])
+

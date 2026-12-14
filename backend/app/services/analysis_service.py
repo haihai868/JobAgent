@@ -9,8 +9,10 @@ from app.models.job import Job
 from app.models.profile import CandidateProfile
 from app.services.ats_cv_engine import (
     ATSCVEngine,
+    DISABLED_LLM,
     EXTENDED_TECH_KEYWORDS,
     SKILL_ALIAS_MAP,
+    _skill_mentioned_in_text,
     enrich_with_llm,
     extract_skills_from_text,
     normalize_skill,
@@ -719,44 +721,78 @@ class AnalysisService:
         emit_stream_status("enriching_analysis", "Đang tổng hợp phân tích và khuyến nghị chi tiết...")
         enriched = cls._enrich_with_llm(StructuredMatchInsight, sys_prompt, user_prompt, llm_provider=llm_provider)
         if enriched is not None:
+            known_sources: set[str] = set()
+            if profile:
+                for p in (profile.projects or []):
+                    if isinstance(p, dict) and p.get("name"):
+                        known_sources.add(str(p["name"]).strip().lower())
+                for exp in (profile.experiences or []):
+                    if isinstance(exp, dict):
+                        comp = str(exp.get("company") or "").strip().lower()
+                        role = str(exp.get("role") or exp.get("position") or "").strip().lower()
+                        if comp:
+                            known_sources.add(comp)
+                        if role:
+                            known_sources.add(role)
+                        if role and comp:
+                            known_sources.add(f"{role} @ {comp}")
+            known_skill_map: Dict[str, str] = {}
+            for s in (cls._get_raw_profile_skills(profile) + matched_skills):
+                if not s:
+                    continue
+                known_skill_map[_normalize_skill(s)] = s
+                s_dto = TaxonomyService.resolve_skill(s, db=db, allow_ai_learning=False)
+                if s_dto.canonical_name:
+                    known_skill_map.setdefault(s_dto.canonical_name, s)
+
             if getattr(enriched, "strengths", None):
-                strengths = list(enriched.strengths)
+                unowned_missing = [
+                    ms
+                    for ms in missing_skills
+                    if _normalize_skill(ms) not in known_skill_map
+                    and TaxonomyService.resolve_skill(ms, db=db, allow_ai_learning=False).canonical_name not in known_skill_map
+                ]
+                negation_or_gap_cues = ("chưa", "thiếu", "cần ", "chuyển đổi", "missing", "lack")
+                safe_strengths: List[str] = []
+                for st_line in enriched.strengths:
+                    st_str = str(st_line or "").strip()
+                    if not st_str:
+                        continue
+                    st_lower = st_str.lower()
+                    has_unowned_claim = any(
+                        _skill_mentioned_in_text(ms, st_lower) for ms in unowned_missing
+                    )
+                    if has_unowned_claim and not any(cue in st_lower for cue in negation_or_gap_cues):
+                        continue
+                    safe_strengths.append(st_str)
+                if safe_strengths:
+                    strengths = safe_strengths
+
             if getattr(enriched, "skill_gaps", None):
                 skill_gaps = list(enriched.skill_gaps)
             if getattr(enriched, "advice", None):
                 advice = str(enriched.advice)
             if getattr(enriched, "evidence_mappings", None):
-                known_sources: set[str] = set()
-                if profile:
-                    for p in (profile.projects or []):
-                        if isinstance(p, dict) and p.get("name"):
-                            known_sources.add(str(p["name"]).strip().lower())
-                    for exp in (profile.experiences or []):
-                        if isinstance(exp, dict):
-                            comp = str(exp.get("company") or "").strip().lower()
-                            role = str(exp.get("role") or exp.get("position") or "").strip().lower()
-                            if comp:
-                                known_sources.add(comp)
-                            if role:
-                                known_sources.add(role)
-                            if role and comp:
-                                known_sources.add(f"{role} @ {comp}")
-                known_skill_map = {
-                    _normalize_skill(s): s
-                    for s in (cls._get_raw_profile_skills(profile) + matched_skills)
-                    if s
-                }
                 verified_evidence: List[ProjectEvidenceItem] = []
                 for ev in enriched.evidence_mappings:
                     src = str(getattr(ev, "source_name", "") or "").strip()
                     src_lower = src.lower()
-                    if not known_sources or not any(k in src_lower or src_lower in k for k in known_sources):
+                    if (
+                        len(src_lower) < 3
+                        or not known_sources
+                        or not any(
+                            (len(k) >= 3 and k in src_lower) or (len(src_lower) >= 4 and src_lower in k)
+                            for k in known_sources
+                        )
+                    ):
                         continue
-                    filtered_skills = [
-                        known_skill_map[_normalize_skill(sk)]
-                        for sk in (getattr(ev, "matched_skills", None) or [])
-                        if _normalize_skill(sk) in known_skill_map
-                    ]
+                    filtered_skills: List[str] = []
+                    for sk in (getattr(ev, "matched_skills", None) or []):
+                        sk_norm = _normalize_skill(sk)
+                        sk_canon = TaxonomyService.resolve_skill(str(sk), db=db, allow_ai_learning=False).canonical_name
+                        mapped = known_skill_map.get(sk_norm) or (known_skill_map.get(sk_canon) if sk_canon else None)
+                        if mapped and mapped not in filtered_skills:
+                            filtered_skills.append(mapped)
                     if not filtered_skills:
                         continue
                     ev.matched_skills = filtered_skills
@@ -798,7 +834,7 @@ class AnalysisService:
         """
         emit_stream_status("analyzing_gap", "Đang rà soát lỗ hổng kỹ năng...")
         with stream_progress_context(None):
-            match_data = cls.analyze_match(db, user_id, job_id, llm_provider=None)
+            match_data = cls.analyze_match(db, user_id, job_id, llm_provider=DISABLED_LLM)
         job = db.query(Job).filter(Job.id == job_id).first()
         profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == user_id).first()
         TaxonomyService.ensure_initialized(db)
@@ -807,7 +843,12 @@ class AnalysisService:
             profile.skills if profile and profile.skills else [],
             db=db,
         )
-        user_norm_to_raw = {_normalize_skill(s): s for s in user_skills_raw}
+        user_norm_to_raw: Dict[str, str] = {}
+        for s in user_skills_raw:
+            user_norm_to_raw[_normalize_skill(s)] = s
+            s_dto = TaxonomyService.resolve_skill(s, db=db, allow_ai_learning=False)
+            if s_dto.canonical_name:
+                user_norm_to_raw.setdefault(s_dto.canonical_name, s)
 
         req_skills = job.required_skills or []
         pref_skills = job.preferred_skills or []
@@ -929,9 +970,9 @@ class AnalysisService:
 
         # Tier-2 Optional Grounded LLM Enrichment
         sys_prompt = (
-            "Bạn là cố vấn lộ trình nghề nghiệp kỹ thuật. Dựa vào danh sách kỹ năng hiện có và dự án thật của ứng viên, "
-            "hãy tinh chỉnh chiến lược học bắc cầu (bridge_strategy), gợi ý nâng cấp dự án hiện có và capstone_project_idea. "
-            "Tuyệt đối chỉ đưa kỹ năng thật sự tồn tại trong danh sách kỹ năng ứng viên vào existing_foundation."
+            "Bạn là cố vấn lộ trình nghề nghiệp kỹ thuật. Dựa vào danh sách kỹ năng hiện có, kinh nghiệm làm việc và dự án thật của ứng viên "
+            "cùng bối cảnh mô tả công việc (JD), hãy tinh chỉnh chiến lược học bắc cầu (bridge_strategy), gợi ý nâng cấp dự án/kinh nghiệm hiện có và capstone_project_idea. "
+            "Tuyệt đối chỉ đưa kỹ năng thật sự tồn tại trong danh sách kỹ năng ứng viên vào existing_foundation và không tự bịa kinh nghiệm ngoài hồ sơ."
         )
         all_gaps_summary = [
             {"skill": g.skill, "importance": g.importance, "existing_foundation": g.existing_foundation}
@@ -939,7 +980,9 @@ class AnalysisService:
         ]
         user_prompt = (
             f"Công việc: {job.title} tại {job.company}\n"
+            f"Mô tả JD: {(job.description or '')[:2500]}\n"
             f"Kỹ năng ứng viên sở hữu: {user_skills_raw}\n"
+            f"Kinh nghiệm thật trong hồ sơ: {profile.experiences if profile else []}\n"
             f"Dự án thật trong hồ sơ: {profile.projects if profile else []}\n"
             f"Danh sách khoảng cách kỹ năng: {all_gaps_summary}\n"
             f"Ý tưởng Capstone nền tảng: {capstone_project_idea}"
@@ -966,11 +1009,13 @@ class AnalysisService:
                     gap_item.project_upgrade_suggestion = b.project_upgrade_suggestion
                 # Grounded guard: only retain LLM-returned foundations that exist in candidate's profile
                 if getattr(b, "existing_foundation", None):
-                    verified_foundations = [
-                        user_norm_to_raw[_normalize_skill(f)]
-                        for f in b.existing_foundation
-                        if _normalize_skill(f) in user_norm_to_raw
-                    ]
+                    verified_foundations: List[str] = []
+                    for f in b.existing_foundation:
+                        fn = _normalize_skill(f)
+                        f_canon = TaxonomyService.resolve_skill(str(f), db=db, allow_ai_learning=False).canonical_name
+                        matched_raw = user_norm_to_raw.get(fn) or (user_norm_to_raw.get(f_canon) if f_canon else None)
+                        if matched_raw and matched_raw not in verified_foundations:
+                            verified_foundations.append(matched_raw)
                     if verified_foundations:
                         gap_item.existing_foundation = verified_foundations
 
@@ -1029,7 +1074,7 @@ class AnalysisService:
             if not job:
                 continue
             with stream_progress_context(None):
-                match_res = cls.analyze_match(db, user_id, jid, llm_provider=None)
+                match_res = cls.analyze_match(db, user_id, jid, llm_provider=DISABLED_LLM)
             growth_skills = cls._compute_growth_skills(job, user_skill_dtos, user_skills_raw, db=db)
 
             req_set = set(job.required_skills or [])

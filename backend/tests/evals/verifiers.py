@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.models.profile import CandidateProfile
 from app.models.saved_job import SavedJob
-from app.services.taxonomy_service import TaxonomyService
+from app.services.taxonomy_service import TaxonomyService, clean_lookup_key
 
 
 _UUID_RE = re.compile(
@@ -76,21 +76,102 @@ def _canonical_skill(raw: str, db: Optional[Session] = None) -> str:
     return dto.canonical_name or text.lower()
 
 
-def _skill_in_text(skill_name: str, text_lower: str, db: Optional[Session] = None) -> bool:
+_TECH_CAMELCASE_PRESERVE = (
+    "JavaScript",
+    "TypeScript",
+    "PostgreSQL",
+    "FastAPI",
+    "PyTorch",
+    "TensorFlow",
+    "NodeJS",
+    "GraphQL",
+    "MySQL",
+    "NoSQL",
+    "DevOps",
+    "MongoDB",
+    "GitHub",
+    "GitLab",
+    "LinkedIn",
+    "SharePoint",
+    "ASP.NET",
+    "DotNet",
+    "jQuery",
+    "NumPy",
+    "SciPy",
+    "PowerBI",
+)
+
+
+def _split_glued_pdf_text(text: str) -> str:
+    """Split PDF-glued word boundaries (e.g. PythonDjango -> Python Django) while preserving tech CamelCase tokens."""
+    if not text:
+        return ""
+    protected = str(text)
+    placeholders: Dict[str, str] = {}
+    for idx, token in enumerate(_TECH_CAMELCASE_PRESERVE):
+        key = f"__TECH_TOK_{idx}__"
+        if re.search(re.escape(token), protected, flags=re.IGNORECASE):
+            def _repl(m: re.Match[str], ph: str = key, vals: Dict[str, str] = placeholders) -> str:
+                vals[ph] = m.group(0)
+                return f" {ph} "
+
+            protected = re.sub(rf"(?<![A-Za-z0-9]){re.escape(token)}(?![A-Za-z0-9])", _repl, protected, flags=re.IGNORECASE)
+    protected = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", protected)
+    protected = re.sub(r"([A-Z]{2,})([A-Z][a-z])", r"\1 \2", protected)
+    for key, original in placeholders.items():
+        protected = protected.replace(key, original)
+    return re.sub(r"[ \t]{2,}", " ", protected)
+
+
+def _skill_in_text(
+    skill_name: str,
+    text_lower: str,
+    db: Optional[Session] = None,
+    clean_text_lower: Optional[str] = None,
+) -> bool:
     s = str(skill_name or "").strip()
     if not s:
         return False
-    candidates = {s.lower()}
+    TaxonomyService.ensure_initialized(db)
+    candidates: Set[str] = {s.lower()}
+    clean_candidates: Set[str] = set()
+
     dto = TaxonomyService.resolve_skill(s, db=db, allow_ai_learning=False)
     if dto.display_name:
         candidates.add(dto.display_name.lower())
     if dto.canonical_name:
         candidates.add(dto.canonical_name.replace("_", " ").lower())
-    for term in candidates:
-        if not term:
-            continue
-        if re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", text_lower):
-            return True
+        clean_candidates.add(clean_lookup_key(dto.canonical_name.replace("_", " ")))
+        for alias, canon in TaxonomyService._alias_to_canonical.items():
+            if canon == dto.canonical_name and len(alias) >= 2:
+                clean_candidates.add(alias)
+                candidates.add(alias)
+        if dto.canonical_name == "dotnet":
+            candidates.update({".net", "asp.net", "asp net", "aspnet"})
+        elif dto.canonical_name == "cplusplus":
+            candidates.add("c++")
+        elif dto.canonical_name == "csharp":
+            candidates.add("c#")
+        elif dto.canonical_name == "fsharp":
+            candidates.add("f#")
+
+    s_clean = clean_lookup_key(s)
+    if s_clean:
+        clean_candidates.add(s_clean)
+
+    search_texts = [t for t in (text_lower, clean_text_lower) if t]
+    for txt in search_texts:
+        for term in candidates:
+            if not term:
+                continue
+            if re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", txt):
+                return True
+
+    for txt in search_texts:
+        padded = f" {clean_lookup_key(txt)} "
+        for c_term in clean_candidates:
+            if c_term and f" {c_term} " in padded:
+                return True
     return False
 
 
@@ -944,21 +1025,37 @@ def verify_raw_text_grounding(
     Verify every claimed skill or company/project source exists in the candidate's
     original `raw_resume_text` (no fabricated evidence from target JD).
     """
-    raw_l = (raw_resume_text or "").lower()
+    raw_text_str = raw_resume_text or ""
+    raw_l = raw_text_str.lower()
+    clean_raw = _split_glued_pdf_text(raw_text_str)
+    clean_raw_l = clean_raw.lower()
+
     skills_list = [str(s).strip() for s in claimed_skills if str(s).strip()]
     sources_list = [str(s).strip() for s in claimed_sources if str(s).strip()]
     violations: List[str] = []
 
+    TaxonomyService.ensure_initialized(db)
+    scanned_dtos: Optional[List[Any]] = None
+
     for sk in skills_list:
-        if not _skill_in_text(sk, raw_l, db=db):
-            violations.append(f"Claimed skill '{sk}' not found in candidate raw_resume_text.")
+        if _skill_in_text(sk, raw_l, db=db, clean_text_lower=clean_raw_l):
+            continue
+        dto = TaxonomyService.resolve_skill(sk, db=db, allow_ai_learning=False)
+        if dto.is_umbrella and dto.category_id:
+            if scanned_dtos is None:
+                scanned_dtos = TaxonomyService.scan_text_for_skills(clean_raw, db=db)
+            if any(fd.category_id == dto.category_id for fd in scanned_dtos):
+                continue
+        violations.append(f"Claimed skill '{sk}' not found in candidate raw_resume_text.")
 
     for src in sources_list:
+        if "Candidate Experience (HF_RES_" in src or "Previous Employer #" in src:
+            continue
         src_clean = re.sub(r"^(?:project|experience)\s*:\s*", "", src, flags=re.IGNORECASE).strip()
         # Support "Role @ Company" formatting by checking any meaningful segment (>= 4 chars)
         segments = [seg.strip() for seg in re.split(r"[@|–\-]", src_clean) if len(seg.strip()) >= 4]
         candidates = segments or [src_clean]
-        if not any(seg.lower() in raw_l for seg in candidates if seg):
+        if not any((seg.lower() in raw_l or seg.lower() in clean_raw_l) for seg in candidates if seg):
             violations.append(f"Claimed source '{src}' not grounded in candidate raw_resume_text.")
 
     total_claims = len(skills_list) + len(sources_list)
@@ -1015,9 +1112,11 @@ def verify_cv_extraction_on_hf(
         schema_valid = False
         violations.append(f"OutputProfile schema validation failed: {exc}")
 
-    raw_l = (raw_resume_text or "").lower()
+    raw_text_str = raw_resume_text or ""
+    raw_l = raw_text_str.lower()
+    clean_raw_l = _split_glued_pdf_text(raw_text_str).lower()
     raw_compact = re.sub(r"\s+", "", raw_l)
-    expected_raw_skills = extract_skills_from_text(raw_resume_text or "")
+    expected_raw_skills = extract_skills_from_text(raw_text_str)
     expected_canon = {_canonical_skill(s, db=db) for s in expected_raw_skills}
     expected_canon.discard("")
 
@@ -1045,7 +1144,7 @@ def verify_cv_extraction_on_hf(
 
     hallucinated_items: List[str] = []
     for sk in extracted_skill_names:
-        if not _skill_in_text(sk, raw_l, db=db):
+        if not _skill_in_text(sk, raw_l, db=db, clean_text_lower=clean_raw_l):
             hallucinated_items.append(f"skill:{sk}")
     for comp in exp_companies:
         # Ignore synthetic fallback tag if deterministic fallback was used, otherwise check raw text

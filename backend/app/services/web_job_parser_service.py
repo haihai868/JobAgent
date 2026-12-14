@@ -1,3 +1,4 @@
+import logging
 import re
 from typing import Any, Dict, List, Optional
 
@@ -57,7 +58,18 @@ class BatchExtractedWebJobs(BaseModel):
     jobs: List[ExtractedWebJobItem] = Field(default_factory=list)
 
 
-def sanitize_raw_jd_content(raw_text: str, max_chars: int = 4000) -> str:
+_US_STATE_CODES = (
+    "AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|"
+    "NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC"
+)
+_US_CITY_STATE_RE = re.compile(
+    rf"\b([A-Z][A-Za-z.\-]+(?:[ \t]+[A-Z][A-Za-z.\-]+){{0,2}},[ \t]*(?:{_US_STATE_CODES}))\b"
+)
+
+logger = logging.getLogger(__name__)
+
+
+def sanitize_raw_jd_content(raw_text: str, max_chars: int = 8000) -> str:
     """
     Strip HTML clutter, truncate trailing 'Similar Jobs / Việc làm tương tự' noise sections
     so skills from unrelated footer jobs do not bleed into the parsed JD, and cap at max_chars.
@@ -113,6 +125,15 @@ def _infer_location(text: str) -> Optional[str]:
         return "Ho Chi Minh City"
     if any(k in lowered for k in ("đà nẵng", "da nang", "danang")):
         return "Da Nang"
+    us_match = _US_CITY_STATE_RE.search(text)
+    if us_match:
+        return us_match.group(1).strip()
+    if "singapore" in lowered:
+        return "Singapore"
+    if re.search(r"\bunited states\b", lowered):
+        return "United States"
+    if re.search(r"\b(remote|work from home|wfh)\b", lowered) or "làm việc từ xa" in lowered:
+        return "Remote"
     return None
 
 
@@ -279,10 +300,11 @@ class WebJobExtractionService:
 
         sys_prompt = (
             "Bạn là hệ thống trích xuất dữ liệu tuyển dụng chuẩn xác. "
-            "Nhiệm vụ: Đọc các trang web sau và bóc tách từng trang thành đối tượng ExtractedWebJobItem.\n"
+            "Nhiệm vụ: Đọc các tài liệu sau và bóc tách từng tài liệu thành đối tượng ExtractedWebJobItem.\n"
             "Quy tắc bắt buộc:\n"
-            "1. Gán is_valid_jd=False nếu trang là trang tổng hợp nhiều vị trí ('Top 10...', '100 việc làm...') hoặc bài blog.\n"
-            "2. Chỉ trích xuất kỹ năng thực sự xuất hiện trong nội dung trang đó; tuyệt đối không tự bịa thêm.\n"
+            "1. Gán is_valid_jd=True cho mọi bài mô tả chi tiết MỘT vị trí tuyển dụng cụ thể (kể cả JD quốc tế hoặc URL dataset/markdown); "
+            "chỉ gán is_valid_jd=False nếu trang là danh sách tổng hợp nhiều vị trí ('Top 10...', '100 việc làm...') hoặc bài blog không phải tin tuyển dụng.\n"
+            "2. Chỉ trích xuất kỹ năng thực sự xuất hiện trong nội dung tài liệu đó; tuyệt đối không tự bịa thêm.\n"
             "3. Giữ nguyên `source_url` khớp đúng URL đầu vào của mỗi tài liệu."
         )
         user_prompt = "\n\n".join(docs_payload)
@@ -305,6 +327,7 @@ class WebJobExtractionService:
         hits: List[RawWebJobHit],
         llm_provider: Any = None,
         max_items: int = 5,
+        fallback_invalid_as_deterministic: bool = False,
     ) -> List[Dict[str, Any]]:
         """Sanitize, parse (LLM batch + deterministic fallback), and taxonomy-enrich candidate web hits."""
         if not hits:
@@ -341,6 +364,10 @@ class WebJobExtractionService:
                 matched_urls.add(item_url)
 
                 if not item.is_valid_jd:
+                    if fallback_invalid_as_deterministic:
+                        hit, clean_text = pair
+                        logger.warning("LLM marked '%s' as invalid JD; falling back to deterministic parser.", item_url)
+                        extracted_records.append(cls._deterministic_parse_hit(hit, clean_text, db=db))
                     continue
 
                 hit, clean_text = pair
@@ -376,6 +403,12 @@ class WebJobExtractionService:
                     "experience_requirements": exp_req,
                     "url": hit.canonical_url,
                 })
+
+            if fallback_invalid_as_deterministic:
+                for hit, clean_text in sanitized_pairs:
+                    if hit.canonical_url not in matched_urls:
+                        logger.warning("LLM omitted '%s' from batch; falling back to deterministic parser.", hit.canonical_url)
+                        extracted_records.append(cls._deterministic_parse_hit(hit, clean_text, db=db))
         else:
             # Deterministic fallback for every candidate hit
             for hit, clean_text in sanitized_pairs:

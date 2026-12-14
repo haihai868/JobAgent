@@ -782,7 +782,13 @@ def build_snapshot(mode: str = "deterministic", seed: int = 42, output_path: Pat
                     source_domain="huggingface.co",
                     source_label=det_job["source"],
                 )
-                parsed_list = WebJobExtractionService.extract_batch(db, [hit], llm_provider=llm_model, max_items=1)
+                parsed_list = WebJobExtractionService.extract_batch(
+                    db,
+                    [hit],
+                    llm_provider=llm_model,
+                    max_items=1,
+                    fallback_invalid_as_deterministic=True,
+                )
                 if parsed_list:
                     pj = parsed_list[0]
                     det_job["title"] = pj.get("title") or det_job["title"]

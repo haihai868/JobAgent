@@ -33,6 +33,7 @@ STANDARD_CATEGORY_TITLES: Dict[str, str] = {
     "llm_genai_agentic": "Large Language Models, RAG & Agentic AI",
     "mlops_data_engineering": "MLOps, LLMOps & Data Pipelines",
     "testing_qa_security": "Software Testing, Architecture & Security",
+    "enterprise_platforms": "Enterprise Platforms, ERP & CRM",
     "soft_leadership_skills": "Professional, Agile & Leadership Skills",
 }
 
