@@ -4,7 +4,7 @@
 **Ngành:** Công nghệ thông tin  
 **Người thực hiện:** Trương Văn Hải
 **Mã sinh viên:** 23020058
-**Lớp:** [Tên lớp]  
+**Lớp:** K68-I-IT1 
 **Giảng viên hướng dẫn:** TS. Lê Đức Trọng 
 **Địa điểm, năm:** Hà Nội – 2026
 
@@ -12,11 +12,11 @@
 
 ## TÓM TẮT
 
-Trong bối cảnh thị trường tuyển dụng ngành Công nghệ thông tin (CNTT) ngày càng cạnh tranh, ứng viên thường gặp nhiều khó khăn khi quản lý nhiều phiên bản CV, tự đánh giá mức độ phù hợp với từng mô tả công việc (JD), xác định lỗ hổng kỹ năng cũng như chỉnh sửa CV theo tiêu chuẩn hệ thống lọc hồ sơ tự động (ATS). Trong khi đó, các cổng tìm kiếm việc làm truyền thống mới chỉ dừng ở lọc từ khóa rời rạc, còn các chatbot sử dụng mô hình ngôn ngữ lớn (LLM) thuần túy lại dễ suy diễn thông tin không có thật và thiếu cơ chế an toàn khi thao tác trên dữ liệu cá nhân.
+Trong bối cảnh thị trường tuyển dụng ngành công nghệ Thông tin ngày càng cạnh tranh, ứng viên thường gặp nhiều khó khăn khi quản lý nhiều phiên bản CV, tự đánh giá mức độ phù hợp với từng mô tả công việc, xác định lỗ hổng kỹ năng cũng như tối ưu CV theo tiêu chuẩn hệ thống lọc hồ sơ tự động (ATS). Trong khi đó, các cổng tìm kiếm việc làm truyền thống mới dừng ở mức lọc từ khóa rời rạc, còn các chatbot sử dụng mô hình ngôn ngữ lớn thuần túy lại dễ suy diễn thông tin không có thật và thiếu nhất quán khi đánh giá.
 
-Dự án được xây dựng nhằm giải quyết bài toán trên thông qua một nền tảng web hoàn chỉnh gồm hai phân hệ chính: **(1) Phân hệ ứng viên** phục vụ quản lý đa phiên bản CV, trích xuất hồ sơ ứng viên độc lập, tìm kiếm việc làm kết hợp cơ sở dữ liệu nội bộ và nguồn web, phân tích mức độ phù hợp – lỗ hổng kỹ năng – so sánh việc làm, chỉnh sửa/tạo bản thảo CV chuẩn ATS và tương tác qua Chatbot AI; **(2) Phân hệ quản trị và giám sát vận hành** hỗ trợ kiểm soát truy cập theo vai trò (RBAC), quản lý người dùng, quản lý kho tin tuyển dụng, giám sát đường ống xử lý CV và theo dõi hiệu năng Chatbot AI.
+Để giải quyết bài toán trên, dự án xây dựng nền tảng web tích hợp AI chatbot, kết hợp kiến trúc phân tích hai tầng giúp đảm bảo tính nhất quán của điểm số cùng hệ thống chatbot multi-Agent có cơ chế xác nhận từ người dùng. Hệ thống gồm hai khối chức năng chính: khối chức năng ứng viên hỗ trợ quản lý đa phiên bản CV, trích xuất hồ sơ độc lập, tìm kiếm việc làm kết hợp cơ sở dữ liệu nội bộ và nguồn web, phân tích mức độ phù hợp, lỗ hổng kỹ năng, so sánh việc làm, tạo/chỉnh sửa bản thảo CV chuẩn ATS và tương tác qua Chatbot AI; khối chức năng quản trị và giám sát hỗ trợ phân quyền theo vai trò, quản lý người dùng, quản lý kho tin tuyển dụng, giám sát quy trình xử lý CV và theo dõi hiệu năng hệ thống.
 
-Hệ thống được triển khai với kiến trúc tách lớp rõ ràng sử dụng **FastAPI**, **SQLAlchemy ORM**, **Alembic**, **SQLite/PostgreSQL**, **LangGraph** và dịch vụ tìm kiếm web **Tavily** ở phía máy chủ cùng **React 19**, **TypeScript**, **Vite** ở phía giao diện người dùng. Kết quả kiểm thử tự động toàn hệ thống đạt **207/207 kịch bản thành công (100%)**, đồng thời đợt đánh giá thực tế trên **53 kịch bản hội thoại tiếng Việt** đạt **52/53 kịch bản (98,1%)** với độ an toàn xác nhận dữ liệu và cô lập người dùng đạt **100%**.
+Hệ thống được triển khai theo kiến trúc phân tầng rõ ràng sử dụng FastAPI, LangGraph và cơ sở dữ liệu quan hệ (SQLite/PostgreSQL) ở phía máy chủ, kết hợp React 19 và TypeScript ở phía giao diện người dùng. Kết quả kiểm thử cho hệ thống đạt 207/207 ca kiểm thử thành công (100%); đồng thời, đợt đánh giá thực tế trên 53 kịch bản hội thoại tiếng Việt đạt tỷ lệ thành công 52/53 (98,1%), với độ an toàn trong cơ chế xác nhận thao tác dữ liệu và cô lập dữ liệu người dùng hiện đều đạt 100%.
 
 ---
 
@@ -183,7 +183,43 @@ Hệ thống được thiết kế theo kiến trúc Client–Server phân lớp
 3. **Lớp nghiệp vụ & Hệ thống AI:** Bao gồm các dịch vụ lõi (xử lý CV, trích xuất hồ sơ, tìm kiếm việc làm, chuẩn hóa kỹ năng, phân tích qua 2 tầng, tạo CV chuẩn ATS, quản trị hệ thống) phối hợp với điều phối agent con cho chatbot và quản lý bộ nhớ.
 4. **Lớp dữ liệu & Dịch vụ ngoài:** Cơ sở dữ liệu quan hệ (SQLite/PostgreSQL), bộ nhớ lưu trạng thái hội thoại, lưu trữ tệp CV cô lập theo người dùng, kết nối với các API LLM và công cụ tìm kiếm web Tavily.
 
-> **[Hình 3.1 – Chèn ảnh/sơ đồ: Sơ đồ kiến trúc tổng thể hệ thống thể hiện 4 lớp (Giao diện React, Lớp API & Bảo mật FastAPI, Lớp Nghiệp vụ & LangGraph Multi-Agent, Lớp Dữ liệu & Dịch vụ ngoài)]**
+```mermaid
+flowchart TD
+    subgraph L1["Lớp Giao diện người dùng (React 19 + TypeScript)"]
+        UI1["Cổng Ứng viên (Việc làm, CV, Hồ sơ, Thông báo)"]
+        UI2["Khung Chatbot AI (SSE & Thẻ tương tác)"]
+        UI3["Cổng Quản trị (5 màn hình Admin)"]
+    end
+
+    subgraph L2["Lớp Điều phối API & Bảo mật (FastAPI)"]
+        API["REST API / SSE, Xác thực JWT, Phân quyền RBAC, Giới hạn tần suất"]
+    end
+
+    subgraph L3["Lớp Nghiệp vụ & Hệ thống AI"]
+        SVC["Dịch vụ lõi (CV, Hồ sơ, Tìm kiếm, Phân tích 2 tầng, CV ATS, Quản trị)"]
+        AI["Hệ thống AI (LangGraph Multi-Agent & Bộ nhớ)"]
+    end
+
+    subgraph L4["Lớp Dữ liệu & Dịch vụ ngoài"]
+        DB["CSDL quan hệ (SQLite / PostgreSQL - 16 bảng)"]
+        MEM["CSDL SQLite trạng thái & bộ nhớ AI"]
+        FS["Lưu trữ tệp CV cô lập theo người dùng"]
+        EXT["API LLM đa nhà cung cấp & Tìm kiếm web Tavily"]
+    end
+
+    UI1 --> API
+    UI2 --> API
+    UI3 --> API
+    API --> SVC
+    API --> AI
+    AI <--> SVC
+    SVC --> DB
+    SVC --> FS
+    SVC --> EXT
+    AI --> MEM
+    AI --> EXT
+```
+*Hình 3.1: Kiến trúc tổng thể hệ thống*
 
 ## 3.2. Đặc tả yêu cầu chức năng và phi chức năng
 
@@ -205,7 +241,31 @@ Các nhóm chức năng cốt lõi đã được hoàn thiện trong hệ thốn
 | 8 | **Chatbot AI** | Hỏi đáp ngôn ngữ tự nhiên, hỗ trợ lệnh tắt nhanh có gợi ý công việc theo ngữ cảnh, quản lý bộ nhớ ngắn hạn và dài hạn và xác nhận HITL. | Ứng viên |
 | 9 | **Quản trị & Giám sát hệ thống** | Theo dõi bảng điều khiển chỉ số, quản lý tài khoản, quản lý/gộp trùng tin tuyển dụng, giám sát/chạy lại CV lỗi và theo dõi hoạt động AI. | Quản trị viên |
 
-> **[Hình 3.2 – Chèn ảnh/sơ đồ: Biểu đồ ca sử dụng tổng quát của hệ thống với 3 tác nhân (Người dùng chưa đăng nhập, Ứng viên, Quản trị viên)]**
+```mermaid
+flowchart LR
+    GUEST["Người dùng chưa đăng nhập"]
+    USER["Ứng viên"]
+    ADMIN["Quản trị viên"]
+
+    subgraph SYS["Hệ thống JobAgent"]
+        UC1["Tìm kiếm & xem chi tiết việc làm"]
+        UC2["Đăng ký, đăng nhập & quản lý tài khoản"]
+        UC3["Quản lý đa phiên bản CV & Hồ sơ ứng viên"]
+        UC4["Lưu việc làm, phân tích 2 tầng & tạo CV ATS"]
+        UC5["Tương tác Chatbot AI có xác nhận HITL"]
+        UC6["Quản trị người dùng, kho việc làm, CV lỗi & giám sát AI"]
+    end
+
+    GUEST --> UC1
+    USER --> UC1
+    USER --> UC2
+    USER --> UC3
+    USER --> UC4
+    USER --> UC5
+    ADMIN --> UC2
+    ADMIN --> UC6
+```
+*Hình 3.2: Biểu đồ ca sử dụng tổng quát của hệ thống*
 
 ### 3.2.2. Yêu cầu phi chức năng
 
@@ -231,7 +291,93 @@ Cơ sở dữ liệu của hệ thống gồm **16 bảng** được quản lý 
 
 Bên cạnh cơ sở dữ liệu chính, hệ thống sử dụng một cơ sở dữ liệu SQLite chuyên biệt để lưu bộ nhớ ngắn hạn của đoạn hội thoại và kho lưu trữ bộ nhớ dài hạn theo định danh người dùng.
 
-> **[Hình 3.3 – Chèn ảnh/sơ đồ: Sơ đồ thực thể quan hệ (ERD) thể hiện các bảng chính và mối liên kết trong hệ thống]**
+```mermaid
+erDiagram
+    USERS ||--o{ REFRESH_TOKENS : "quan_ly"
+    USERS ||--o{ CVS : "tai_len"
+    USERS ||--o| CANDIDATE_PROFILES : "so_huu_doc_lap"
+    USERS ||--o{ SAVED_JOBS : "luu"
+    USERS ||--o{ CONVERSATION_THREADS : "tao"
+    USERS ||--o{ NOTIFICATIONS : "nhan"
+    USERS ||--o{ AUDIT_LOGS : "thuc_hien"
+    USERS ||--o{ AI_AGENT_LOGS : "phat_sinh"
+
+    JOBS ||--o{ SAVED_JOBS : "duoc_luu"
+    CONVERSATION_THREADS ||--o{ CONVERSATION_MESSAGES : "chua"
+    TAXONOMY_SKILLS ||--o{ TAXONOMY_ALIASES : "co_tu_dong_nghia"
+
+    USERS {
+        uuid id PK
+        string email
+        string role
+    }
+    REFRESH_TOKENS {
+        uuid id PK
+        uuid user_id FK
+        datetime expires_at
+    }
+    CVS {
+        uuid id PK
+        uuid user_id FK
+        string status
+    }
+    CANDIDATE_PROFILES {
+        uuid id PK
+        uuid user_id FK
+        json skills
+    }
+    JOBS {
+        uuid id PK
+        string title
+        string status
+    }
+    SAVED_JOBS {
+        uuid id PK
+        uuid user_id FK
+        uuid job_id FK
+    }
+    TAXONOMY_SKILLS {
+        uuid id PK
+        string canonical_name
+        string category_id
+    }
+    TAXONOMY_ALIASES {
+        uuid id PK
+        uuid skill_id FK
+        string alias
+    }
+    TAXONOMY_ROLES {
+        uuid id PK
+        string role_id
+        string title
+    }
+    CONVERSATION_THREADS {
+        uuid id PK
+        uuid user_id FK
+        string thread_id
+    }
+    CONVERSATION_MESSAGES {
+        uuid id PK
+        uuid thread_id FK
+        string role
+    }
+    NOTIFICATIONS {
+        uuid id PK
+        uuid user_id FK
+        boolean is_read
+    }
+    AI_AGENT_LOGS {
+        uuid id PK
+        uuid user_id FK
+        int latency_ms
+    }
+    AUDIT_LOGS {
+        uuid id PK
+        uuid actor_id FK
+        string action
+    }
+```
+*Hình 3.3: Sơ đồ thực thể quan hệ (ERD) của hệ thống*
 
 ## 3.4. Thiết kế kiến trúc Chatbot AI và bộ nhớ
 
@@ -249,7 +395,35 @@ Khi tiếp nhận yêu cầu từ người dùng, dịch vụ điều phối Cha
    - **Agent làm rõ thông tin:** Tạm dừng hỏi lại người dùng khi câu yêu cầu thiếu tham số bắt buộc.
    - **Nút tổng hợp phản hồi:** Chuẩn hóa thông điệp tiếng Việt tự nhiên và trả kèm các dữ liệu thẻ kết quả cho giao diện.
 
-> **[Hình 3.4 – Chèn ảnh/sơ đồ: Sơ đồ luồng điều phối 2 nhánh (Nhánh lệnh tắt và Đồ thị LangGraph gồm Supervisor cùng các agent con chuyên trách)]**
+```mermaid
+flowchart TD
+    Q["Yêu cầu từ ứng viên"] --> R{"Phân loại đầu vào"}
+
+    R -->|"Lệnh tắt /..."| S1["Bộ nhận diện công việc theo ngữ cảnh"]
+    S1 --> S2["Thực thi trực tiếp dịch vụ (Tìm kiếm / Match / Gap / Compare / CV)"]
+    S2 --> OUT["Trả thẻ kết quả & phản hồi SSE"]
+
+    R -->|"Ngôn ngữ tự nhiên"| SUP["Điều phối trung tâm (Supervisor)"]
+    SUP <--> MEM["Bộ nhớ ngắn hạn & dài hạn"]
+
+    SUP --> W1["Agent Tìm kiếm việc làm"]
+    SUP --> W2["Agent Phân tích (2 tầng)"]
+    SUP --> W3["Agent Thao tác dữ liệu (Xác nhận HITL)"]
+    SUP --> W4["Agent Làm rõ thông tin (Hỏi bổ sung)"]
+    SUP --> RES["Nút Tổng hợp phản hồi"]
+
+    W1 -->|"Đơn nhiệm"| RES
+    W2 -->|"Đơn nhiệm"| RES
+    W3 -->|"Đơn nhiệm"| RES
+    W1 -.->|"Đa ý định"| SUP
+    W2 -.->|"Đa ý định"| SUP
+    W3 -.->|"Đa ý định"| SUP
+    W4 --> OUT
+
+    RES --> OUT
+    OUT --> BG["Tóm tắt hội thoại chạy nền"]
+```
+*Hình 3.4: Sơ đồ luồng điều phối của hệ thống AI*
 
 ### 3.4.2. Cơ chế xác nhận của con người (HITL) trước khi thay đổi dữ liệu
 
@@ -257,7 +431,35 @@ Luồng thay đổi dữ liệu cá nhân (lưu việc làm, hủy lưu việc l
 1. **Bước lập kế hoạch:** Tác tử phân tích yêu cầu, kiểm tra hợp lệ và đóng gói thao tác dự kiến (tên thao tác, mô tả dễ hiểu cho người dùng và tham số) vào trạng thái chờ, chưa tác động vào CSDL.
 2. **Bước tạm dừng và xác nhận:** Hệ thống gọi cơ chế tạm dừng (`interrupt`), đóng băng toàn bộ trạng thái xuống bộ lưu trữ điểm dừng và trả về thẻ xác nhận trên giao diện. Khi người dùng bấm **Xác nhận** hoặc **Hủy bỏ**, luồng xử lý tiếp tục ngay tại bước xác nhận mà không phải chạy lại bước suy luận LLM hay các bước đọc dữ liệu trước đó. Nếu xác nhận đồng ý, thao tác mới được ghi vào CSDL và làm mới bộ nhớ đệm; nếu từ chối, CSDL được giữ nguyên vẹn hoàn toàn.
 
-> **[Hình 3.5 – Chèn ảnh/sơ đồ: Sơ đồ trình tự cơ chế xác nhận HITL (Lập kế hoạch → Tạm dừng đóng băng trạng thái → Người dùng xác nhận/hủy → Thực thi hoặc giữ nguyên dữ liệu)]**
+```mermaid
+sequenceDiagram
+    participant U as Ứng viên
+    participant UI as Giao diện Chatbot
+    participant G as Đồ thị AI
+    participant CP as Lưu trữ trạng thái
+    participant DB as CSDL chính
+
+    U->>UI: Yêu cầu lưu việc làm / cập nhật hồ sơ
+    UI->>G: Gửi yêu cầu thực thi
+    G->>G: Bước 1 - Lập kế hoạch & đóng gói thao tác chờ (chưa ghi CSDL)
+    G->>CP: Bước 2 - Tạm dừng (interrupt) & lưu trạng thái
+    G-->>UI: Trả về thẻ xác nhận HITL
+    UI-->>U: Hiển thị nút Xác nhận / Hủy bỏ
+
+    alt Người dùng chọn Xác nhận
+        U->>UI: Bấm Xác nhận
+        UI->>G: Gửi lệnh tiếp tục (resume)
+        CP-->>G: Khôi phục đúng điểm dừng (không chạy lại LLM)
+        G->>DB: Ghi dữ liệu & xóa bộ nhớ đệm
+        DB-->>G: Xác nhận lưu thành công
+        G-->>UI: Trả thông báo hoàn tất
+    else Người dùng chọn Hủy bỏ
+        U->>UI: Bấm Hủy bỏ
+        UI->>G: Gửi lệnh hủy
+        G-->>UI: Hủy thao tác, giữ nguyên dữ liệu
+    end
+```
+*Hình 3.5: Sơ đồ trình tự cơ chế xác nhận HITL trước khi ghi dữ liệu*
 
 ### 3.4.3. Quản lý bộ nhớ và tối ưu trải nghiệm hội thoại
 
@@ -287,7 +489,30 @@ Hệ thống hỗ trợ tìm kiếm theo ba chế độ: tìm trong kho nội b�
 - **Tầng 1 (Tính toán theo quy tắc và phân bậc kỹ năng):** Xử lý hoàn toàn trên dữ liệu có cấu trúc của Hồ sơ ứng viên và Mô tả công việc (JD), khóa cứng điểm số, danh sách kỹ năng khớp/thiếu, xếp hạng công việc và dẫn chứng thực tế từ dự án hoặc kinh nghiệm đã có trong hồ sơ.
 - **Tầng 2 (LLM diễn giải ngữ nghĩa):** Nhận kết quả đã chốt ở Tầng 1 làm đầu vào cố định để viết nhận xét chuyên sâu, gợi ý điểm nhấn phỏng vấn và chiến lược ứng tuyển. Tầng 2 không được phép thay đổi điểm số hay thứ tự xếp hạng của Tầng 1 và không được tự ý thêm kỹ năng/kinh nghiệm ngoài hồ sơ; nếu LLM gặp sự cố, hệ thống sẽ tự động chỉ trả về trọn vẹn kết quả Tầng 1.
 
-> **[Hình 3.6 – Chèn ảnh/sơ đồ: Sơ đồ luồng phân tích qua 2 tầng (Tầng 1 chốt điểm số, phân bậc kỹ năng và dẫn chứng thực tế → Tầng 2 LLM làm giàu diễn giải có kiểm soát và dự phòng fallback)]**
+```mermaid
+flowchart TD
+    IN["Hồ sơ ứng viên + Mô tả công việc (JD)"] --> T1A
+
+    subgraph T1["Tầng 1: Tính toán theo quy tắc & phân bậc kỹ năng"]
+        T1A["Chuẩn hóa & đối sánh kỹ năng (Trực tiếp / Bao hàm / Tương đồng)"]
+        T1B["Tính điểm theo trọng số, xếp hạng & phân loại lỗ hổng"]
+        T1C["Trích dẫn chứng thực tế & khóa kết quả định lượng"]
+        T1A --> T1B --> T1C
+    end
+
+    T1C --> CHK{"Dịch vụ LLM khả dụng?"}
+
+    subgraph T2["Tầng 2: Diễn giải ngữ nghĩa có kiểm soát (LLM)"]
+        T2A["LLM viết nhận xét chuyên sâu, gợi ý phỏng vấn & chiến lược"]
+        T2B["Kiểm tra hậu kỳ (không đổi điểm, không bịa thông tin)"]
+        T2A --> T2B
+    end
+
+    CHK -->|"Có"| T2A
+    T2B --> OUT["Hiển thị thẻ kết quả trực quan"]
+    CHK -->|"Lỗi / Gián đoạn (Fallback)"| OUT
+```
+*Hình 3.6: Sơ đồ luồng phân tích qua 2 tầng*
 
 Ba nghiệp vụ cụ thể vận hành trên kiến trúc này gồm:
 1. **Đánh giá độ phù hợp (Match):** Hệ thống chuẩn hóa kỹ năng của ứng viên và JD, tiến hành đối sánh phân bậc theo ba mức: *khớp trực tiếp*, *khớp qua nhóm kỹ năng bao hàm* (kỹ năng chuyên sâu của ứng viên đáp ứng được yêu cầu tổng quát của JD) và *khớp kỹ năng tương đồng cùng nhóm* (dễ chuyển đổi). Các tiêu chí được tổng hợp theo trọng số giữa mức độ đáp ứng kỹ năng bắt buộc, kỹ năng ưu tiên, độ khớp chức danh mục tiêu và mức độ đầy đủ của hồ sơ (kinh nghiệm, dự án, học vấn). Kết quả đi kèm danh sách dẫn chứng thực tế trích trực tiếp từ các dự án và kinh nghiệm của ứng viên.
@@ -429,8 +654,8 @@ Kết quả đánh giá chi tiết theo 7 nhóm kịch bản được trình bà
 ## Kết quả đạt được
 
 Dự án đã hoàn thành việc phân tích, thiết kế và xây dựng một hệ thống web hoàn chỉnh hỗ trợ tìm kiếm việc làm và tư vấn nghề nghiệp cho ứng viên CNTT tích hợp AI:
-- **Về chức năng:** Đáp ứng trọn vẹn chu trình từ quản lý đa phiên bản CV, trích xuất và quản lý hồ sơ ứng viên độc lập, tìm kiếm việc làm nội bộ kết hợp tìm kiếm web, đánh giá độ phù hợp – phân tích lỗ hổng kỹ năng – so sánh công việc, chỉnh sửa/tạo bản thảo CV chuẩn ATS cho đến tương tác với Chatbot AI và quản trị/giám sát hệ thống qua 5 màn hình quản trị cốt lõi.
-- **Về kiến trúc và an toàn:** Áp dụng kiến trúc phân lớp rõ ràng, tách biệt dữ liệu CV và hồ sơ, kiểm soát thay đổi dữ liệu qua cơ chế HITL 2 bước, quản lý bộ nhớ 3 tầng có cô lập người dùng chưa đăng nhập và ngăn chặn truy cập chéo tài khoản, kết hợp mô hình phân tích 2 tầng có dự phòng an toàn khi dịch vụ LLM gặp sự cố.
+- **Về chức năng:** Đáp ứng trọn vẹn chu trình từ quản lý đa phiên bản CV, trích xuất và quản lý hồ sơ ứng viên, tìm kiếm việc làm nội bộ kết hợp tìm kiếm web, đánh giá độ phù hợp – phân tích lỗ hổng kỹ năng – so sánh công việc, chỉnh sửa/tạo bản thảo CV chuẩn ATS cho đến tương tác với Chatbot AI và quản trị/giám sát hệ thống qua 5 màn hình quản trị cốt lõi.
+- **Về kiến trúc và an toàn:** Áp dụng kiến trúc phân lớp rõ ràng, tách biệt dữ liệu CV và hồ sơ, kiểm soát thay đổi dữ liệu khi dùng chatbot qua cơ chế HITL, quản lý bộ nhớ 2 loại có cô lập người dùng chưa đăng nhập, kết hợp mô hình phân tích 2 tầng có fallback an toàn khi dịch vụ LLM gặp sự cố.
 - **Về kiểm chứng:** Bộ kiểm thử tự động đạt **207/207 kịch bản thành công (100%)**, mã nguồn Frontend biên dịch sạch và đợt đánh giá Chatbot AI thực tế đạt **52/53 kịch bản (98,1%)** với độ an toàn dữ liệu đạt **100%**.
 
 ## Hạn chế hiện tại
@@ -444,7 +669,7 @@ Bên cạnh những kết quả đã đạt được, hệ thống vẫn còn m�
 
 Trong giai đoạn tiếp theo, dự án có thể được mở rộng theo các hướng sau:
 1. **Hoàn thiện chu trình hỗ trợ ứng viên khép kín:** Bổ sung bảng theo dõi tiến trình ứng tuyển (Kanban), trợ lý luyện phỏng vấn theo từng JD và hồ sơ cá nhân, công cụ tạo thư ứng tuyển (Cover Letter), cảnh báo việc làm phù hợp tự động và phân tích dải lương tham khảo theo thị trường.
-2. **Hoàn thiện đánh giá đối chứng và tinh chỉnh trọng số:** Tiến hành bộ thực nghiệm so sánh đối chứng đầy đủ giữa các phương pháp phân tích và trích xuất CV để hiệu chỉnh tối ưu trọng số đánh giá độ phù hợp.
+2. **Hoàn thiện đánh giá đối chứng và tinh chỉnh:** Tiến hành bộ thực nghiệm so sánh đối chứng đầy đủ giữa các phương pháp phân tích và trích xuất CV để hiệu chỉnh tối ưu trọng số đánh giá độ phù hợp.
 3. **Mở rộng tính năng quản trị nâng cao và đóng gói triển khai:** Bổ sung giao diện quản trị duyệt từ khóa kỹ năng mới phát sinh, công cụ gửi thông báo hệ thống hàng loạt, bảng chỉnh sửa cấu hình động trực tiếp trên giao diện quản trị và đóng gói toàn bộ hệ thống bằng Docker Compose để dễ dàng triển khai trên môi trường thực tế.
 
 ---
