@@ -1,0 +1,503 @@
+{
+  "schema_version": "2.0",
+  "balanced": true,
+  "source_snapshot": "hf_it_benchmark_snapshot.json",
+  "methodology": "Balanced 20x3 pairs across all 18 test jobs with independent blind HR annotation from raw_text (CV) and raw_description (JD) only; no JobAgent features, taxonomy, or scores were used.",
+  "rubric": {
+    "Good Fit (2)": "Strong alignment on role, core required technical stack, and experience level; ready with minimal onboarding.",
+    "Potential Fit (1)": "Same IT/software domain with transferable core foundation, but missing key frameworks/cloud/seniority and requiring noticeable ramp-up.",
+    "No Fit (0)": "Clear mismatch in core specialization, mandatory tech stack, domain, or seniority."
+  },
+  "label_distribution": {
+    "Good Fit": 14,
+    "Potential Fit": 24,
+    "No Fit": 22
+  },
+  "job_coverage": {
+    "total_test_jobs": 18,
+    "min_pairs_per_job": 2,
+    "max_pairs_per_job": 5
+  },
+  "pairs": [
+    {
+      "id": "HF-PAIR-01",
+      "persona_id": "HF_RES_01",
+      "job_external_id": "hf_test_13",
+      "label": "Good Fit",
+      "label_ordinal": 2,
+      "audit_reason": "7+ yrs IT (3 yrs SWE + QA Lead) with strong C#/.NET, SQL, HTML/CSS/JS, Agile, TDD & automated unit testing matching Aspire SWE (2+ yrs)."
+    },
+    {
+      "id": "HF-PAIR-02",
+      "persona_id": "HF_RES_01",
+      "job_external_id": "hf_test_03",
+      "label": "Potential Fit",
+      "label_ordinal": 1,
+      "audit_reason": "Strong C#/.NET, SQL, TDD, Agile, but QA-focused and lacks Angular 2+, TypeScript, and Azure cloud."
+    },
+    {
+      "id": "HF-PAIR-03",
+      "persona_id": "HF_RES_01",
+      "job_external_id": "hf_test_04",
+      "label": "No Fit",
+      "label_ordinal": 0,
+      "audit_reason": "QA/C# profile; lacks MS/PhD, 7+ yrs Computer Vision, C++, OpenCV, CUDA, LIDAR/SLAM, and PyTorch/TensorFlow."
+    },
+    {
+      "id": "HF-PAIR-04",
+      "persona_id": "HF_RES_02",
+      "job_external_id": "hf_test_10",
+      "label": "Good Fit",
+      "label_ordinal": 2,
+      "audit_reason": "UC Berkeley CS undergrad (GPA 3.86) with 2 Intel SWE internships (Python, Node.js, MySQL, PHP, scikit-learn); ideal fit for Qualtrics SWE Intern."
+    },
+    {
+      "id": "HF-PAIR-05",
+      "persona_id": "HF_RES_02",
+      "job_external_id": "hf_test_06",
+      "label": "Potential Fit",
+      "label_ordinal": 1,
+      "audit_reason": "Has JS, Node.js, HTML, CSS, SQL/MySQL from internships, but lacks 2+ yrs full-time experience and .NET/MVC/Entity Framework/React."
+    },
+    {
+      "id": "HF-PAIR-06",
+      "persona_id": "HF_RES_02",
+      "job_external_id": "hf_test_11",
+      "label": "No Fit",
+      "label_ordinal": 0,
+      "audit_reason": "Undergrad intern; far short of 15+ yrs Application Architect with Java, K8s, Kafka, and Red Hat cloud-native microservices."
+    },
+    {
+      "id": "HF-PAIR-07",
+      "persona_id": "HF_RES_03",
+      "job_external_id": "hf_test_10",
+      "label": "Potential Fit",
+      "label_ordinal": 1,
+      "audit_reason": "Math/Finance grad with SQA automation and C++/C#/SQL foundation; transferable to SWE Intern with ramp-up on full-stack SaaS."
+    },
+    {
+      "id": "HF-PAIR-08",
+      "persona_id": "HF_RES_03",
+      "job_external_id": "hf_test_08",
+      "label": "Potential Fit",
+      "label_ordinal": 1,
+      "audit_reason": "Strong Mathematics & Finance background (actuarial exams) + C++ exposure, but SQA role lacks production low-latency C++/STL & Linux systems depth."
+    },
+    {
+      "id": "HF-PAIR-09",
+      "persona_id": "HF_RES_03",
+      "job_external_id": "hf_test_15",
+      "label": "No Fit",
+      "label_ordinal": 0,
+      "audit_reason": "SQA Engineer; lacks 7+ yrs hands-on Angular 10+, TypeScript, HTML5, CSS, and Frontend SPA development."
+    },
+    {
+      "id": "HF-PAIR-10",
+      "persona_id": "HF_RES_04",
+      "job_external_id": "hf_test_13",
+      "label": "Good Fit",
+      "label_ordinal": 2,
+      "audit_reason": "8 yrs Senior Web SWE matching Aspire stack directly: C#, ASP.NET MVC, Web API, AngularJS, JS/HTML/CSS, SQL Server, T-SQL, REST/JSON, Agile."
+    },
+    {
+      "id": "HF-PAIR-11",
+      "persona_id": "HF_RES_04",
+      "job_external_id": "hf_test_03",
+      "label": "Potential Fit",
+      "label_ordinal": 1,
+      "audit_reason": "Strong 8 yrs C#/.NET & AngularJS, but lacks modern .NET Core, Angular 2+/TypeScript, and hands-on Azure cloud."
+    },
+    {
+      "id": "HF-PAIR-12",
+      "persona_id": "HF_RES_04",
+      "job_external_id": "hf_test_02",
+      "label": "No Fit",
+      "label_ordinal": 0,
+      "audit_reason": "Enterprise Microsoft/.NET web developer; no Python, ML/DL, distributed systems, or GCP/AWS ML infrastructure."
+    },
+    {
+      "id": "HF-PAIR-13",
+      "persona_id": "HF_RES_05",
+      "job_external_id": "hf_test_17",
+      "label": "Good Fit",
+      "label_ordinal": 2,
+      "audit_reason": "Java/J2EE SWE matching Java, J2EE, Servlets, JSP, HTML, CSS, JSON, Bootstrap, Spring, and enterprise web development."
+    },
+    {
+      "id": "HF-PAIR-14",
+      "persona_id": "HF_RES_05",
+      "job_external_id": "hf_test_14",
+      "label": "Potential Fit",
+      "label_ordinal": 1,
+      "audit_reason": "Strong Java, Spring Boot, REST, SQL/Oracle, AWS, TDD/JUnit/Cucumber, Jenkins, but ~2-3 yrs exp is below 5+ yrs Senior bar and lacks K8s/Kafka."
+    },
+    {
+      "id": "HF-PAIR-15",
+      "persona_id": "HF_RES_05",
+      "job_external_id": "hf_test_12",
+      "label": "No Fit",
+      "label_ordinal": 0,
+      "audit_reason": "Java/J2EE software developer vs Manufacturing Plant Electrical Engineer (PLC/HMI Allen-Bradley, 480VAC/4160V motors)."
+    },
+    {
+      "id": "HF-PAIR-16",
+      "persona_id": "HF_RES_06",
+      "job_external_id": "hf_test_06",
+      "label": "Good Fit",
+      "label_ordinal": 2,
+      "audit_reason": "8+ yrs Senior SWE matching Accruent core stack: C#, ASP.NET, MVC, Entity Framework, HTML5, CSS, JavaScript, SQL Server, Agile."
+    },
+    {
+      "id": "HF-PAIR-17",
+      "persona_id": "HF_RES_06",
+      "job_external_id": "hf_test_03",
+      "label": "Potential Fit",
+      "label_ordinal": 1,
+      "audit_reason": "Strong 8+ yrs C#/ASP.NET & SQL Server, but lacks .NET Core, Angular 2+/TypeScript, and Azure cloud."
+    },
+    {
+      "id": "HF-PAIR-18",
+      "persona_id": "HF_RES_06",
+      "job_external_id": "hf_test_07",
+      "label": "No Fit",
+      "label_ordinal": 0,
+      "audit_reason": "C#/ASP.NET enterprise web dev; lacks Spark, Airflow, Python/Scala data pipelines, Docker/K8s, and AWS data engineering."
+    },
+    {
+      "id": "HF-PAIR-19",
+      "persona_id": "HF_RES_07",
+      "job_external_id": "hf_test_08",
+      "label": "Good Fit",
+      "label_ordinal": 2,
+      "audit_reason": "MS CS + 5+ yrs SWE (Amazon/Ring 1.4M TPS, VMware), strong C++, Linux, Python, and large-scale performance optimization matching Sr C++ Prop Trading SWE."
+    },
+    {
+      "id": "HF-PAIR-20",
+      "persona_id": "HF_RES_07",
+      "job_external_id": "hf_test_02",
+      "label": "Potential Fit",
+      "label_ordinal": 1,
+      "audit_reason": "Strong C++, Python, algorithms, and 1.4M TPS distributed systems, but lacks hands-on ML platforms and PyTorch/TensorFlow workflows."
+    },
+    {
+      "id": "HF-PAIR-21",
+      "persona_id": "HF_RES_07",
+      "job_external_id": "hf_test_15",
+      "label": "No Fit",
+      "label_ordinal": 0,
+      "audit_reason": "Backend/distributed systems engineer; lacks 7+ yrs hands-on Angular 10+, TypeScript, and Frontend SPA experience."
+    },
+    {
+      "id": "HF-PAIR-22",
+      "persona_id": "HF_RES_08",
+      "job_external_id": "hf_test_10",
+      "label": "Good Fit",
+      "label_ordinal": 2,
+      "audit_reason": "Coding bootcamp grad + QA + 2.5 yrs Java/Python/Django/Flask/SQL/Git/Agile; strong fit for Qualtrics SWE Intern."
+    },
+    {
+      "id": "HF-PAIR-23",
+      "persona_id": "HF_RES_08",
+      "job_external_id": "hf_test_17",
+      "label": "Potential Fit",
+      "label_ordinal": 1,
+      "audit_reason": "Has 2.5 yrs Java/Hibernate plus HTML/CSS, but lacks J2EE/JSP, JavaScript/AJAX, Bootstrap, and Angular web depth."
+    },
+    {
+      "id": "HF-PAIR-24",
+      "persona_id": "HF_RES_08",
+      "job_external_id": "hf_test_04",
+      "label": "No Fit",
+      "label_ordinal": 0,
+      "audit_reason": "Entry/QA/Java profile; lacks MS/PhD, 7+ yrs CV, C++, OpenCV, CUDA, PyTorch/TensorFlow, and robotics."
+    },
+    {
+      "id": "HF-PAIR-25",
+      "persona_id": "HF_RES_09",
+      "job_external_id": "hf_test_06",
+      "label": "Potential Fit",
+      "label_ordinal": 1,
+      "audit_reason": "~4.5 yrs SWE with ASP.NET, JavaScript, SQL, REST API, but heavy FileMaker/VB.NET focus and lacks Node.js, Entity Framework, React/Redux."
+    },
+    {
+      "id": "HF-PAIR-26",
+      "persona_id": "HF_RES_09",
+      "job_external_id": "hf_test_13",
+      "label": "Potential Fit",
+      "label_ordinal": 1,
+      "audit_reason": "Has ASP.NET, JavaScript, SQL, REST API experience, but lacks C#, Angular, TypeScript, and automated unit testing."
+    },
+    {
+      "id": "HF-PAIR-27",
+      "persona_id": "HF_RES_09",
+      "job_external_id": "hf_test_09",
+      "label": "No Fit",
+      "label_ordinal": 0,
+      "audit_reason": "Lacks hard requirement Ansible/AWX, plus Jenkins, Shell scripting, Python, and K8s/OpenShift."
+    },
+    {
+      "id": "HF-PAIR-28",
+      "persona_id": "HF_RES_10",
+      "job_external_id": "hf_test_06",
+      "label": "Good Fit",
+      "label_ordinal": 2,
+      "audit_reason": "10+ yrs Full-stack Microsoft SWE matching .NET, ASP.NET MVC/Web API, Entity Framework, MSSQL, TDD, Agile, and enterprise web portals."
+    },
+    {
+      "id": "HF-PAIR-29",
+      "persona_id": "HF_RES_10",
+      "job_external_id": "hf_test_18",
+      "label": "Potential Fit",
+      "label_ordinal": 1,
+      "audit_reason": "Meets 8+ yrs C# OOP & architecture/TDD, but lacks Cassandra/Elasticsearch/Presto, Apache Spark, and cloud (Azure/AWS)."
+    },
+    {
+      "id": "HF-PAIR-30",
+      "persona_id": "HF_RES_10",
+      "job_external_id": "hf_test_11",
+      "label": "No Fit",
+      "label_ordinal": 0,
+      "audit_reason": "~10 yrs .NET dev; short of 15+ yrs Application Architect and lacks Java ecosystem, K8s, Kafka, and Red Hat cloud-native microservices."
+    },
+    {
+      "id": "HF-PAIR-31",
+      "persona_id": "HF_RES_11",
+      "job_external_id": "hf_test_08",
+      "label": "Good Fit",
+      "label_ordinal": 2,
+      "audit_reason": "Microsoft SWE with 8 yrs C++ (socket/network programming, large-scale 700GB+ systems, algorithms/data analytics) matching Sr C++ SWE."
+    },
+    {
+      "id": "HF-PAIR-32",
+      "persona_id": "HF_RES_11",
+      "job_external_id": "hf_test_02",
+      "label": "Potential Fit",
+      "label_ordinal": 1,
+      "audit_reason": "Strong C++ and Azure cloud/big-data log analytics (Microsoft), but lacks Python, PyTorch/TensorFlow, and production ML infrastructure depth."
+    },
+    {
+      "id": "HF-PAIR-33",
+      "persona_id": "HF_RES_11",
+      "job_external_id": "hf_test_16",
+      "label": "No Fit",
+      "label_ordinal": 0,
+      "audit_reason": "Early-career C++/Azure SWE; lacks 8-10 yrs Data Engineering, dimensional warehousing, Python ETL, Airflow, and AWS Redshift/EMR."
+    },
+    {
+      "id": "HF-PAIR-34",
+      "persona_id": "HF_RES_12",
+      "job_external_id": "hf_test_02",
+      "label": "Potential Fit",
+      "label_ordinal": 1,
+      "audit_reason": "Staff SWE / Team Lead shipping billion-user products with Python and SQL, but domain is iOS/Objective-C rather than ML platforms."
+    },
+    {
+      "id": "HF-PAIR-35",
+      "persona_id": "HF_RES_12",
+      "job_external_id": "hf_test_14",
+      "label": "Potential Fit",
+      "label_ordinal": 1,
+      "audit_reason": "Staff SWE who led P2P Payments architecture at scale, with SQL/Python/Agile, but lacks Java/Microservices/Kubernetes/Kafka backend stack."
+    },
+    {
+      "id": "HF-PAIR-36",
+      "persona_id": "HF_RES_12",
+      "job_external_id": "hf_test_09",
+      "label": "No Fit",
+      "label_ordinal": 0,
+      "audit_reason": "iOS/product Staff SWE; lacks hard requirement Ansible/AWX, Jenkins, Oracle DB, Shell, and K8s/OpenShift."
+    },
+    {
+      "id": "HF-PAIR-37",
+      "persona_id": "HF_RES_13",
+      "job_external_id": "hf_test_17",
+      "label": "Good Fit",
+      "label_ordinal": 2,
+      "audit_reason": "5+ yrs directly in Java/J2EE web applications (Java, J2EE, JSP, HTML, CSS, JavaScript, AJAX, XML, Spring/Struts)."
+    },
+    {
+      "id": "HF-PAIR-38",
+      "persona_id": "HF_RES_13",
+      "job_external_id": "hf_test_14",
+      "label": "Potential Fit",
+      "label_ordinal": 1,
+      "audit_reason": "5+ yrs Java/OOP and relational DB/SQL design, but legacy enterprise stack lacking Microservices, Kubernetes, Kafka, and cloud-native 24/7 systems."
+    },
+    {
+      "id": "HF-PAIR-39",
+      "persona_id": "HF_RES_13",
+      "job_external_id": "hf_test_01",
+      "label": "No Fit",
+      "label_ordinal": 0,
+      "audit_reason": "Legacy Java/J2EE web developer; lacks 5+ yrs Python data pipelines, pandas, Docker, CI, and AWS cloud architecture."
+    },
+    {
+      "id": "HF-PAIR-40",
+      "persona_id": "HF_RES_14",
+      "job_external_id": "hf_test_09",
+      "label": "Potential Fit",
+      "label_ordinal": 1,
+      "audit_reason": "5+ yrs QA Automation with Python, Jenkins CI, Linux, SQL, and automated test pipelines, but lacks hard requirement Ansible/AWX and K8s/OpenShift."
+    },
+    {
+      "id": "HF-PAIR-41",
+      "persona_id": "HF_RES_14",
+      "job_external_id": "hf_test_04",
+      "label": "No Fit",
+      "label_ordinal": 0,
+      "audit_reason": "Mobile/telecom QA Test Engineer; lacks C++, Computer Vision, OpenCV, CUDA, PyTorch, and robotics."
+    },
+    {
+      "id": "HF-PAIR-42",
+      "persona_id": "HF_RES_14",
+      "job_external_id": "hf_test_18",
+      "label": "No Fit",
+      "label_ordinal": 0,
+      "audit_reason": "QA Test Engineer; lacks 8+ yrs C#/Java/C++ software development, Spark, Cassandra/ES/Presto, and cloud."
+    },
+    {
+      "id": "HF-PAIR-43",
+      "persona_id": "HF_RES_15",
+      "job_external_id": "hf_test_16",
+      "label": "Good Fit",
+      "label_ordinal": 2,
+      "audit_reason": "15+ yrs Principal Data Engineer matching virtually every requirement: Dimensional Modeling, Data Warehouse, SQL/NoSQL, Python ETL, Airflow, and AWS (EC2, EMR, RDS, Redshift)."
+    },
+    {
+      "id": "HF-PAIR-44",
+      "persona_id": "HF_RES_15",
+      "job_external_id": "hf_test_18",
+      "label": "Potential Fit",
+      "label_ordinal": 1,
+      "audit_reason": "15+ yrs with Java/C++/Scala, Apache Spark, Cassandra, AWS/Azure, but Data Engineering focus rather than C#/microservices customer-facing reporting SWE."
+    },
+    {
+      "id": "HF-PAIR-45",
+      "persona_id": "HF_RES_15",
+      "job_external_id": "hf_test_15",
+      "label": "No Fit",
+      "label_ordinal": 0,
+      "audit_reason": "Principal Big Data Engineer; lacks 7+ yrs hands-on Angular 10+, TypeScript, HTML5, CSS, and Frontend SPA development."
+    },
+    {
+      "id": "HF-PAIR-46",
+      "persona_id": "HF_RES_16",
+      "job_external_id": "hf_test_05",
+      "label": "Good Fit",
+      "label_ordinal": 2,
+      "audit_reason": "13+ yrs Data Warehousing & BI with MS SQL/T-SQL, SSIS ETL, data migration, Oracle, and PostgreSQL (only Salesforce/SOQL to pick up)."
+    },
+    {
+      "id": "HF-PAIR-47",
+      "persona_id": "HF_RES_16",
+      "job_external_id": "hf_test_07",
+      "label": "Potential Fit",
+      "label_ordinal": 1,
+      "audit_reason": "13+ yrs Data Warehousing/SQL/ETL/Dimensional Modeling + Python/Hadoop, but lacks Spark, Airflow, AWS, Docker/K8s, and Microservices."
+    },
+    {
+      "id": "HF-PAIR-48",
+      "persona_id": "HF_RES_16",
+      "job_external_id": "hf_test_12",
+      "label": "No Fit",
+      "label_ordinal": 0,
+      "audit_reason": "Data Warehouse/BI specialist vs Manufacturing Plant Electrical Engineer (PLC/HMI Allen-Bradley, 480VAC/4160V motors)."
+    },
+    {
+      "id": "HF-PAIR-49",
+      "persona_id": "HF_RES_17",
+      "job_external_id": "hf_test_06",
+      "label": "Potential Fit",
+      "label_ordinal": 1,
+      "audit_reason": "6 yrs Senior SWE matching React, JS, HTML, CSS, SQL (PostgreSQL/MySQL/MSSQL), Git, but backend is Ruby on Rails rather than Node.js/.NET/Entity Framework."
+    },
+    {
+      "id": "HF-PAIR-50",
+      "persona_id": "HF_RES_17",
+      "job_external_id": "hf_test_05",
+      "label": "No Fit",
+      "label_ordinal": 0,
+      "audit_reason": "Ruby on Rails & React web developer; lacks 7 yrs Data Engineering, SSIS ETL, data warehousing, and Salesforce/SOQL."
+    },
+    {
+      "id": "HF-PAIR-51",
+      "persona_id": "HF_RES_17",
+      "job_external_id": "hf_test_04",
+      "label": "No Fit",
+      "label_ordinal": 0,
+      "audit_reason": "Ruby on Rails & React web developer; lacks C++, Python, CV, OpenCV, CUDA, PyTorch, and robotics."
+    },
+    {
+      "id": "HF-PAIR-52",
+      "persona_id": "HF_RES_18",
+      "job_external_id": "hf_test_17",
+      "label": "Good Fit",
+      "label_ordinal": 2,
+      "audit_reason": "3+ yrs Web/Enterprise SWE matching Java, J2EE, HTML5, CSS3, JavaScript, jQuery, JSON, Bootstrap, Angular, AJAX, and Spring/Hibernate."
+    },
+    {
+      "id": "HF-PAIR-53",
+      "persona_id": "HF_RES_18",
+      "job_external_id": "hf_test_13",
+      "label": "Potential Fit",
+      "label_ordinal": 1,
+      "audit_reason": "3+ yrs SWE matching JS/HTML/CSS/Angular/SQL/REST/Git, but backend is Java/Spring rather than C#/.NET and TypeScript."
+    },
+    {
+      "id": "HF-PAIR-54",
+      "persona_id": "HF_RES_18",
+      "job_external_id": "hf_test_01",
+      "label": "No Fit",
+      "label_ordinal": 0,
+      "audit_reason": "3+ yrs Java/Web developer; lacks 5+ yrs Python data pipelines, pandas, Docker, CI, and AWS data engineering architecture."
+    },
+    {
+      "id": "HF-PAIR-55",
+      "persona_id": "HF_RES_19",
+      "job_external_id": "hf_test_09",
+      "label": "Potential Fit",
+      "label_ordinal": 1,
+      "audit_reason": "11+ yrs Test Automation Architect with Ansible Tower, Jenkins, Git, Oracle DB, Agile, and basic Python, but QA/RPA management focus rather than hands-on DevOps/K8s/OpenShift dev."
+    },
+    {
+      "id": "HF-PAIR-56",
+      "persona_id": "HF_RES_19",
+      "job_external_id": "hf_test_17",
+      "label": "Potential Fit",
+      "label_ordinal": 1,
+      "audit_reason": "11+ yrs strong Core Java framework engineering + basic JS, but QA Automation/RPA focus lacking J2EE/JSP/Angular/Bootstrap web delivery."
+    },
+    {
+      "id": "HF-PAIR-57",
+      "persona_id": "HF_RES_19",
+      "job_external_id": "hf_test_12",
+      "label": "No Fit",
+      "label_ordinal": 0,
+      "audit_reason": "Test Automation Manager/RPA Architect vs Manufacturing Plant Electrical Engineer (PLC/HMI Allen-Bradley, 480VAC/4160V motors)."
+    },
+    {
+      "id": "HF-PAIR-58",
+      "persona_id": "HF_RES_20",
+      "job_external_id": "hf_test_09",
+      "label": "Good Fit",
+      "label_ordinal": 2,
+      "audit_reason": "7 yrs SWE directly building CI/CD automation at Apple with Ansible playbooks, Jenkins, Git, Python, Unix Bash, Oracle DB, REST API, and Docker/Linux."
+    },
+    {
+      "id": "HF-PAIR-59",
+      "persona_id": "HF_RES_20",
+      "job_external_id": "hf_test_14",
+      "label": "Potential Fit",
+      "label_ordinal": 1,
+      "audit_reason": "7 yrs strong Core Java/Spring Boot/REST/Oracle/PostgreSQL/AWS/Docker, but lacks Kubernetes, Kafka, and fintech high-volume payment microservices."
+    },
+    {
+      "id": "HF-PAIR-60",
+      "persona_id": "HF_RES_20",
+      "job_external_id": "hf_test_15",
+      "label": "No Fit",
+      "label_ordinal": 0,
+      "audit_reason": "Backend Java & CI/CD automation engineer; lacks 7+ yrs hands-on Angular 10+, TypeScript, and Frontend SPA experience."
+    }
+  ]
+}

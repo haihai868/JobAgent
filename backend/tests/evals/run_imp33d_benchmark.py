@@ -19,6 +19,7 @@ Usage (Live LLM):
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import statistics
 import sys
@@ -46,6 +47,83 @@ STRATIFIED_K3_PERSONAS: Tuple[str, ...] = (
     "HF_RES_13",
     "HF_RES_17",
 )
+
+
+def apply_audited_labels(
+    snapshot_data: Dict[str, Any],
+    audited_labels_path: Path,
+) -> Dict[str, Any]:
+    """Return a deep copy of snapshot_data with test_pairs populated/overridden by audited pairs."""
+    if not audited_labels_path.exists():
+        raise FileNotFoundError(f"Audited labels file not found: '{audited_labels_path}'")
+
+    with open(audited_labels_path, "r", encoding="utf-8") as f:
+        audited_payload = json.load(f)
+
+    audited_pairs = audited_payload.get("pairs")
+    if not isinstance(audited_pairs, list):
+        raise ValueError(f"Invalid audited labels payload in '{audited_labels_path}': missing 'pairs' list.")
+
+    resumes_by_id = {
+        str(r.get("persona_id") or ""): r
+        for r in (snapshot_data.get("resumes") or [])
+    }
+    jobs_by_ext = {
+        str(j.get("external_id") or ""): j
+        for j in (snapshot_data.get("jobs") or [])
+    }
+    orig_by_key = {
+        (str(p.get("persona_id") or ""), str(p.get("job_external_id") or "")): p
+        for p in (snapshot_data.get("test_pairs") or [])
+    }
+
+    label_to_ord = {"No Fit": 0, "Potential Fit": 1, "Good Fit": 2}
+    seen_ids: set[str] = set()
+    seen_keys: set[Tuple[str, str]] = set()
+    updated_pairs: List[Dict[str, Any]] = []
+
+    for entry in audited_pairs:
+        pair_id = str(entry.get("id") or "")
+        if not pair_id or pair_id in seen_ids:
+            raise ValueError(f"Duplicate or empty pair id '{pair_id}' in '{audited_labels_path}'.")
+        seen_ids.add(pair_id)
+
+        persona_id = str(entry.get("persona_id") or "")
+        job_ext_id = str(entry.get("job_external_id") or "")
+        if persona_id not in resumes_by_id:
+            raise ValueError(f"Unknown persona_id '{persona_id}' in '{audited_labels_path}'.")
+        if job_ext_id not in jobs_by_ext:
+            raise ValueError(f"Unknown job_external_id '{job_ext_id}' in '{audited_labels_path}'.")
+
+        pair_key = (persona_id, job_ext_id)
+        if pair_key in seen_keys:
+            raise ValueError(f"Duplicate (persona_id, job_external_id) {pair_key} in '{audited_labels_path}'.")
+        seen_keys.add(pair_key)
+
+        new_label = str(entry.get("label") or "")
+        if new_label not in label_to_ord:
+            raise ValueError(f"Invalid label '{new_label}' for '{pair_id}' in '{audited_labels_path}'.")
+        new_ord = int(entry.get("label_ordinal", label_to_ord[new_label]))
+        if new_ord != label_to_ord[new_label]:
+            raise ValueError(f"Mismatched label_ordinal {new_ord} for '{new_label}' in '{pair_id}'.")
+
+        orig_pair = orig_by_key.get(pair_key)
+        pair_dict: Dict[str, Any] = {
+            "id": pair_id,
+            "persona_id": persona_id,
+            "job_external_id": job_ext_id,
+            "job_id": jobs_by_ext[job_ext_id]["id"],
+            "label": new_label,
+            "label_ordinal": new_ord,
+            "hf_original_label": orig_pair.get("label") if orig_pair else None,
+        }
+        if entry.get("audit_reason") is not None:
+            pair_dict["audit_reason"] = str(entry["audit_reason"])
+        updated_pairs.append(pair_dict)
+
+    updated_snapshot = copy.deepcopy(snapshot_data)
+    updated_snapshot["test_pairs"] = updated_pairs
+    return updated_snapshot
 
 
 def _sleep_delay(delay_ms: int) -> None:
@@ -206,6 +284,7 @@ def run_ablation_suite(
     run_id: str,
     *,
     snapshot_path: Path = DEFAULT_LLM_SNAPSHOT_PATH,
+    audited_labels_path: Optional[Path] = None,
     reports_dir: Path = DEFAULT_REPORTS_DIR,
     smoke: bool = False,
     resume: bool = False,
@@ -228,6 +307,8 @@ def run_ablation_suite(
 
     state = sandbox.reset_and_seed(db, snapshot_path=snapshot_path)
     snapshot = load_hf_snapshot(snapshot_path)
+    if audited_labels_path is not None:
+        snapshot = apply_audited_labels(snapshot, audited_labels_path)
 
     jobs_by_ext: Dict[str, Dict[str, Any]] = {j["external_id"]: j for j in snapshot["jobs"]}
     resumes_by_id: Dict[str, Dict[str, Any]] = {r["persona_id"]: r for r in snapshot["resumes"]}
@@ -702,6 +783,7 @@ def run_raw_suite(
     run_id: str,
     *,
     snapshot_path: Path = DEFAULT_LLM_SNAPSHOT_PATH,
+    audited_labels_path: Optional[Path] = None,
     reports_dir: Path = DEFAULT_REPORTS_DIR,
     imp33c_summary_path: Optional[Path] = DEFAULT_IMP33C_SUMMARY_PATH,
     golden_chatbot_path: Path = GOLDEN_CHATBOT_EVAL_PATH,
@@ -735,6 +817,8 @@ def run_raw_suite(
 
     state = sandbox.reset_and_seed(db, snapshot_path=snapshot_path)
     snapshot = load_hf_snapshot(snapshot_path)
+    if audited_labels_path is not None:
+        snapshot = apply_audited_labels(snapshot, audited_labels_path)
 
     jobs_by_ext: Dict[str, Dict[str, Any]] = {j["external_id"]: j for j in snapshot["jobs"]}
     resumes_by_id: Dict[str, Dict[str, Any]] = {r["persona_id"]: r for r in snapshot["resumes"]}
@@ -1194,6 +1278,10 @@ def compile_imp33d_reports(
         "",
         f"- **Thời điểm tạo:** {summary_payload.get('generated_at', '')}",
         f"- **Chế độ:** `{'--smoke' if summary_payload.get('smoke') else 'full'}` | **Suites:** `{summary_payload.get('suites_executed')}`",
+    ]
+    if summary_payload.get("audited_labels_path"):
+        lines.append(f"- **Nhãn kiểm định (Audited Labels):** `{summary_payload['audited_labels_path']}`")
+    lines.extend([
         "",
         "## 1. Đối chứng 3 Cấu hình trên HF Test (`--suite ablation`)",
         "",
@@ -1229,7 +1317,7 @@ def compile_imp33d_reports(
         f"| **Search P@5 / R@5** | {_fmt(ja_33c.get('search_precision_at_5'))} / {_fmt(ja_33c.get('search_recall_at_5'))} *(IMP-33C)* | {_fmt(raw_srch.get('precision_at_5'))} / {_fmt(raw_srch.get('recall_at_5'))} *(nhồi 33 Jobs)* |",
         f"| **Search Avg Tokens / turn** | {_fmt(ja_33c.get('llm_avg_tokens_per_turn'))} | {_fmt(raw_srch.get('avg_tokens_per_turn'))} |",
         f"| **HITL / Guest-Tenant Isolation / Guardrail** | {_fmt(round((ja_33c.get('hitl_invariance_rate') or 0) * 100, 1) if ja_33c.get('available') else None, '%')} *(IMP-33C: {ja_33c.get('passed_cases', 0)}/{ja_33c.get('total_cases', 0)})* | 0.0% *(Không có tool DB/HITL)* |",
-    ]
+    ])
 
     loss_cases = blind.get("loss_cases") or []
     if loss_cases:
@@ -1260,6 +1348,12 @@ def _parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument("--resume", action="store_true", help="Resume from JSONL checkpoints for this --run-id.")
     parser.add_argument("--smoke", action="store_true", help="Fast smoke subset (~25-35 calls total).")
     parser.add_argument("--snapshot-path", type=Path, default=DEFAULT_LLM_SNAPSHOT_PATH)
+    parser.add_argument(
+        "--audited-labels-path",
+        type=Path,
+        default=None,
+        help="Optional audited test_pairs JSON file to override test_pairs labels in memory.",
+    )
     parser.add_argument("--delay-ms", type=int, default=250, help="Delay between live LLM requests (ms).")
     parser.add_argument("--skip-judge", action="store_true", help="Skip Blind Pairwise A/B Judge calls.")
     parser.add_argument("--imp33c-summary-path", type=Path, default=DEFAULT_IMP33C_SUMMARY_PATH)
@@ -1314,6 +1408,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         "smoke": bool(args.smoke),
         "suites_executed": suites,
         "snapshot_path": str(args.snapshot_path),
+        "audited_labels_path": str(args.audited_labels_path) if args.audited_labels_path else None,
     }
 
     try:
@@ -1341,6 +1436,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
                 raw_counter=raw_counter,
                 run_id=args.run_id,
                 snapshot_path=args.snapshot_path,
+                audited_labels_path=args.audited_labels_path,
                 reports_dir=DEFAULT_REPORTS_DIR,
                 smoke=args.smoke,
                 resume=args.resume,
@@ -1359,6 +1455,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
                 judge_counter=judge_counter,
                 run_id=args.run_id,
                 snapshot_path=args.snapshot_path,
+                audited_labels_path=args.audited_labels_path,
                 reports_dir=DEFAULT_REPORTS_DIR,
                 imp33c_summary_path=args.imp33c_summary_path,
                 smoke=args.smoke,

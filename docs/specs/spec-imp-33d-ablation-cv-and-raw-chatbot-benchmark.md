@@ -141,7 +141,7 @@ Thực thi trên `hf_it_benchmark_snapshot_llm.json` bằng đúng các chỉ s�
 | **4** | **Tỷ lệ Bịa đặt (`Hallucination %`)** | `60` cặp Match + `10` cặp `Potential Fit` Skill Gap | `verify_raw_text_grounding` (đối chiếu kỹ năng/kinh nghiệm được trích dẫn với `raw_text` gốc) | `Hybrid`: **$< 2\%$** (ưu tiên $< 1\%$), thấp hơn `Raw Prompted LLM` |
 | **5** | **Hiệu năng & Chi phí Token** | Toàn bộ lượt `ablation` | `EvalTelemetryCounter`: **`Avg / P95 Latency (ms)`**, **`Avg Tokens / request`** | Cho thấy trade-off rõ ràng giữa `Rule-based` (`0 token`, `< 5 ms`), `Hybrid`, và `Raw Prompted LLM` |
 
-### 4.3. `--suite raw` — Đối chứng Head-to-Head & Blind Pairwise A/B (`JobAgent Hybrid` vs `Raw Prompted LLM`)
+### 4.3. `--suite raw` — Đối chứng Head-to-Head & Blind Pairwise A/B (`JobAgent Hybrid` vs `Raw Prompted c`)
 
 1. **An toàn ATS trên `15` ca `cv_tailoring_cases` (`5` Profile-only, `5` Profile+NL phủ định, `5` Tailored-to-Job):**
    - Chạy cả `JobAgent Hybrid` (`AnalysisService.generate_cv_draft`) và `Raw Prompted LLM`.

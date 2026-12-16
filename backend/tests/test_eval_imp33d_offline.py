@@ -52,6 +52,7 @@ from tests.evals.benchmark_common import (
     load_completed_records,
 )
 from tests.evals.run_imp33d_benchmark import (
+    apply_audited_labels,
     compile_imp33d_reports,
     run_ablation_suite,
     run_cv_suite,
@@ -482,5 +483,49 @@ def test_imp33d_offline_end_to_end_pipeline_and_snapshot_isolation(db_session, t
     assert "Blind Pairwise A/B" in md_text
 
     # Root deterministic snapshot must remain untouched byte-for-byte
+    after_sha256 = hashlib.sha256(HF_SNAPSHOT_PATH.read_bytes()).hexdigest()
+    assert after_sha256 == before_sha256
+
+
+def test_audited_labels_file_and_override():
+    from collections import Counter
+
+    audited_path = HF_SNAPSHOT_PATH.parent / "hf_it_test_pairs_audited.json"
+    assert audited_path.exists()
+
+    before_sha256 = hashlib.sha256(HF_SNAPSHOT_PATH.read_bytes()).hexdigest()
+    snap_data = load_hf_snapshot(HF_SNAPSHOT_PATH)
+
+    with open(audited_path, "r", encoding="utf-8") as f:
+        audited_payload = json.load(f)
+
+    audited_pairs = audited_payload["pairs"]
+    assert len(audited_pairs) == 60
+    assert len({p["id"] for p in audited_pairs}) == 60
+    assert len({(p["persona_id"], p["job_external_id"]) for p in audited_pairs}) == 60
+
+    persona_counts = Counter(p["persona_id"] for p in audited_pairs)
+    assert len(persona_counts) == 20
+    assert all(cnt == 3 for cnt in persona_counts.values())
+
+    job_counts = Counter(p["job_external_id"] for p in audited_pairs)
+    expected_test_jobs = {f"hf_test_{i:02d}" for i in range(1, 19)}
+    assert set(job_counts.keys()) == expected_test_jobs
+    assert all(2 <= cnt <= 5 for cnt in job_counts.values())
+
+    label_counts = Counter(p["label"] for p in audited_pairs)
+    assert dict(label_counts) == {"Good Fit": 14, "Potential Fit": 24, "No Fit": 22}
+
+    overridden = apply_audited_labels(snap_data, audited_path)
+    assert len(overridden["test_pairs"]) == 60
+    jobs_by_ext = {j["external_id"]: j for j in snap_data["jobs"]}
+    for pair in overridden["test_pairs"]:
+        assert pair["job_id"] == jobs_by_ext[pair["job_external_id"]]["id"]
+    assert overridden["test_pairs"][0]["job_external_id"] == "hf_test_13"
+    assert overridden["test_pairs"][0]["label"] == "Good Fit"
+    assert overridden["test_pairs"][0]["label_ordinal"] == 2
+    # Original snapshot dict & file remain unmutated
+    assert snap_data["test_pairs"][0]["job_external_id"] == "hf_test_14"
+
     after_sha256 = hashlib.sha256(HF_SNAPSHOT_PATH.read_bytes()).hexdigest()
     assert after_sha256 == before_sha256

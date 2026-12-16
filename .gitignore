@@ -32,4 +32,9 @@ dist/
 # Editor & Agent config
 .vscode/
 .agents/
-~/ 
+~/
+
+# QA output
+qa_output/
+
+docs/report/references/

@@ -237,11 +237,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
           <div>
             <h2 style={{ margin: 0, fontSize: 22, fontWeight: 700, lineHeight: 1.35, letterSpacing: '-0.02em' }}>
-              Tìm việc đúng năng lực, lấp đầy khoảng cách kỹ năng và chuẩn bị CV thuyết phục hơn
+              Tìm việc đúng năng lực, phân tích kỹ năng và chuẩn bị CV
             </h2>
             <p style={{ margin: '8px 0 0', fontSize: 13.5, color: 'var(--color-text-secondary)', maxWidth: 740, lineHeight: 1.6 }}>
               JobAgent đối chiếu trực tiếp kỹ năng và dự án thực tế của bạn với từng bản mô tả công việc (JD),
-              chỉ rõ lộ trình học bắc cầu cho những phần còn thiếu và tạo bản thảo CV chuẩn ATS không thêm thắt sai sự thật.
+              chỉ rõ những kỹ năng còn thiếu và tạo bản thảo CV chuẩn ATS.
             </p>
           </div>
 
@@ -329,7 +329,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               </span>
             </div>
             <strong style={{ fontSize: 14, color: 'var(--color-text-primary)' }}>
-              Chấm điểm phù hợp & lộ trình bắc cầu
+              Chấm điểm phù hợp & đề xuất lộ trình học các kỹ năng
             </strong>
             <p style={{ margin: 0, fontSize: 12.5, color: 'var(--color-text-secondary)', lineHeight: 1.55 }}>
               Đối chiếu bằng chứng dự án thật với yêu cầu JD và đề xuất cách học nối tiếp từ những công nghệ bạn đã biết.
